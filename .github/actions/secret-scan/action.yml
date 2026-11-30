@@ -81,13 +81,17 @@ runs:
         set -euo pipefail
         GITLEAKS_VERSION=8.30.1
         TRUFFLEHOG_VERSION=3.99.9
+        # crane fetches the layers of zstd images, which trufflehog cannot read.
+        CRANE_VERSION=0.22.1
         case "$RUNNER_ARCH_NAME" in
           X64)
             GL_ARCH=x64; GL_SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-            TH_ARCH=amd64; TH_SHA=12050095c8063bf4d34f9f6cbce6ba9fa8d0deea9d503d0570364feba093658e ;;
+            TH_ARCH=amd64; TH_SHA=12050095c8063bf4d34f9f6cbce6ba9fa8d0deea9d503d0570364feba093658e
+            CR_ARCH=x86_64; CR_SHA=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 ;;
           ARM64)
             GL_ARCH=arm64; GL_SHA=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
-            TH_ARCH=arm64; TH_SHA=778b1913196dc9b9234e8fd366f64387efeb08c01930a1d2110dcb2ffd07e68b ;;
+            TH_ARCH=arm64; TH_SHA=778b1913196dc9b9234e8fd366f64387efeb08c01930a1d2110dcb2ffd07e68b
+            CR_ARCH=arm64; CR_SHA=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110 ;;
           *) echo "::error::unsupported runner architecture: $RUNNER_ARCH_NAME"; exit 2 ;;
         esac
         BIN="$RUNNER_TEMP/secret-scan-bin"
@@ -101,6 +105,8 @@ runs:
           gitleaks.tar.gz "$GL_SHA" gitleaks
         fetch "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${TH_ARCH}.tar.gz" \
           trufflehog.tar.gz "$TH_SHA" trufflehog
+        fetch "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_${CR_ARCH}.tar.gz" \
+          crane.tar.gz "$CR_SHA" crane
 
     - name: Scan for secrets
       id: scan

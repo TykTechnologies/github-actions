@@ -267,6 +267,22 @@ else
   echo "FAIL  provenance-none did not warn"; fail=1
 fi
 check bad-scan-attestations 2 SCAN_PATH="$CTX/c01" SCAN_ATTESTATIONS=yes
+
+# zstd layers, which trufflehog's docker source cannot read: s03's token is in
+# a layer a later one deletes, so finding it proves every layer is scanned,
+# and its path is reported as for a gzip image.
+if ! docker buildx build -q --builder secret-scan-test --provenance=false --sbom=false \
+     --output "type=image,name=$REG/ss/zstd:leak,push=true,compression=zstd,force-compression=true,oci-mediatypes=true" \
+     "$CTX/s03" > /dev/null; then
+  echo "FAIL  cannot build and push the zstd image"; fail=1
+fi
+check zstd-layers 1 SCAN_IMAGE="$REG/ss/zstd:leak" SCAN_ARCHIVES=false SCAN_ATTESTATIONS=false
+if grep -q 'zstd layer(s)' "$W/out/zstd-layers.log" && grep -q '/app/\.npmrc' "$W/out/zstd-layers.log" &&
+   [ -z "$(find "$W/out/zstd-layers" -name 'decompressed-*')" ]; then
+  echo "ok    zstd-layers decompressed, deleted-layer leak found by path, tarball removed"
+else
+  echo "FAIL  zstd-layers not scanned as expected"; fail=1
+fi
 docker buildx rm secret-scan-test > /dev/null 2>&1 || true
 
 docker rm -f secret-scan-test-registry > /dev/null
