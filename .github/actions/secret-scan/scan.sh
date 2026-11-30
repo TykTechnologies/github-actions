@@ -196,21 +196,81 @@ image_targets() {
   fi
 }
 
+# trufflehog's docker source reads every registry layer as gzip, so a zstd
+# layer fails with "gzip: invalid header" and is never scanned. Rebuilds such
+# an image as a docker-archive tarball of uncompressed layers, which trufflehog
+# reads like any other: same layers in the same order, same config and history.
+# $1 repo@digest, $2 its manifest, $3 tarball to write. Needs crane and zstd.
+decompress_image() {
+  local ref=$1 manifest=$2 tarball=$3 repo=${1%@*} dir="$3.d" i=0 digest media count
+  rm -rf "$dir" && mkdir -p "$dir"
+  crane blob "$repo@$(jq -r '.config.digest' <<< "$manifest")" > "$dir/config.json" || return 1
+  count=$(jq '.layers | length' <<< "$manifest")
+  jq -n --argjson n "$count" '[{Config: "config.json", RepoTags: [], Layers: [range(1; $n + 1) | "\(.).tar"]}]' > "$dir/manifest.json"
+  # Members are named without "./": trufflehog looks them up by exact name.
+  tar -cf "$tarball" -C "$dir" manifest.json config.json || return 1
+  # Each layer is appended and deleted before the next, so the disk holds the
+  # tarball plus one uncompressed layer, never every layer twice.
+  while read -r -u 4 digest media; do
+    i=$((i + 1))
+    case "$media" in
+      *+zstd|*.zstd) crane blob "$repo@$digest" | zstd -dcq > "$dir/$i.tar" ;;
+      *+gzip|*.gzip) crane blob "$repo@$digest" | gzip -dc > "$dir/$i.tar" ;;
+      *.tar) crane blob "$repo@$digest" > "$dir/$i.tar" ;;
+      *) echo "unsupported layer media type: $media" >&2; return 1 ;;
+    esac || return 1
+    tar -rf "$tarball" -C "$dir" "$i.tar" || return 1
+    rm -f "$dir/$i.tar"
+  done 4< <(jq -r '.layers[] | "\(.digest) \(.mediaType // "")"' <<< "$manifest")
+  rm -rf "$dir"
+}
+
 # trufflehog on all layers, config and history of one image.
 scan_layers() {
-  local platform=$1 ref=$2 n=$3 rc=0
-  trufflehog docker --image "$ref" --no-verification --json --no-update \
+  local platform=$1 ref=$2 n=$3 rc=0 image=$2 manifest zstd=0
+  case "$ref" in
+    docker://*|file://*) ;;
+    *)
+      # When the manifest cannot be read here, trufflehog fails on it below.
+      if manifest=$(docker buildx imagetools inspect --raw "$ref" 2> /dev/null); then
+        zstd=$(jq '[.layers[]? | select((.mediaType // "") | test("zstd"))] | length' <<< "$manifest" 2> /dev/null || echo 0)
+      fi ;;
+  esac
+  if [ "$zstd" -gt 0 ]; then
+    image="file://$OUT_DIR/decompressed-$n.tar"
+    echo "secret-scan: $zstd zstd layer(s) in $ref; decompressing them for trufflehog"
+    if ! command -v crane > /dev/null || ! command -v zstd > /dev/null; then
+      error "$ref has zstd layers, which need crane and zstd on PATH to scan"
+      return
+    fi
+    if ! decompress_image "$ref" "$manifest" "${image#file://}" 2> "$OUT_DIR/decompress-$n.log"; then
+      error "cannot decompress the zstd layers of $ref: $(log_excerpt < "$OUT_DIR/decompress-$n.log")"
+      rm -rf "${image#file://}" "${image#file://}.d"
+      return
+    fi
+  fi
+
+  trufflehog docker --image "$image" --no-verification --json --no-update \
     > "$OUT_DIR/trufflehog-$n.json" 2> "$OUT_DIR/trufflehog-$n.log" || rc=$?
+  [ "$zstd" -gt 0 ] && rm -f "${image#file://}"
   if [ "$rc" -ne 0 ]; then
     error "trufflehog failed with exit code $rc on $ref"
     return
   fi
 
   # trufflehog exits 0 even when it cannot read the image, so check its log.
-  local log_errors chunks
+  # Its log message is a fixed string from its own code, safe to show when
+  # details are withheld; the error field can name files in the image.
+  local log_errors chunks reasons
   log_errors=$(jq -Rr 'fromjson? | select(.level == "error") | "\(.msg): \(.error // "")"' "$OUT_DIR/trufflehog-$n.log")
   if [ -n "$log_errors" ]; then
-    error "trufflehog could not scan $ref: $(log_excerpt <<< "$log_errors")"
+    reasons=$(jq -Rr 'fromjson? | select(.level == "error") | .msg // empty | select(test("^[A-Za-z ]{1,80}$"))' \
+      "$OUT_DIR/trufflehog-$n.log" | sort -u | head -3 | paste -sd ';' -)
+    if [ "$REPORT_DETAILS" = "true" ]; then
+      error "trufflehog could not scan $ref: $(log_excerpt <<< "$log_errors")"
+    else
+      error "trufflehog could not scan $ref: ${reasons:-unrecognised error} (details withheld)"
+    fi
     return
   fi
   chunks=$(jq -Rr 'fromjson? | select(.msg == "finished scanning") | .chunks // 0' "$OUT_DIR/trufflehog-$n.log" | tail -1)
