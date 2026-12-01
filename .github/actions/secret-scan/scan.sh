@@ -4,7 +4,9 @@
 # the scan.
 #
 #   Build folder: gitleaks (including inside archives) plus a check for
-#                 credentials in copied .git/config files, which gitleaks skips.
+#                 credentials in copied .git/config files, which gitleaks skips;
+#                 then gitleaks on the contents of each .deb and .rpm in it,
+#                 which gitleaks does not unpack.
 #   Image:        trufflehog on every layer, the config and the history of
 #                 every platform in a multi-platform image; then gitleaks on
 #                 the archives in each platform's final filesystem, which
@@ -18,7 +20,7 @@
 #   SCAN_ARCHIVES    "true" exports the image and scans its archives; needs docker (default true)
 #   SCAN_ATTESTATIONS "true" scans the provenance attestation of registry images (default true)
 #   GITLEAKS_CONFIG  .gitleaks.toml for gitleaks (optional)
-#   ALLOWLIST        JSON allowlist for trufflehog findings (optional)
+#   ALLOWLIST        JSON allowlist for image, package and provenance findings (optional)
 #   MAX_ARCHIVE_MB   largest archive the archive scan copies out; a larger one fails the scan (default 1024)
 #   ENFORCE          "true" fails on findings; "false" reports only (default true)
 #   REPORT_DETAILS   "false" keeps finding details (files, rules) and scanner logs
@@ -157,6 +159,37 @@ scan_folder() {
     fi
   done < <(find "$SCAN_PATH" -type f -path '*/.git/config' -print0 2> /dev/null)
   scanned+=("build folder")
+  scan_packages
+}
+
+# gitleaks on the files inside each .deb and .rpm in the build folder, which
+# it cannot unpack itself. Each package is unpacked, scanned and removed before
+# the next, so the disk never holds more than one. The contents are what the
+# package installs, like an image's filesystem, so they get the same rules as
+# the archives in an image.
+scan_packages() {
+  local dir="$OUT_DIR/package" found="$OUT_DIR/package-findings.jsonl" pkg n=0
+  : > "$found"
+  while IFS= read -r -d '' pkg; do
+    n=$((n + 1))
+    rm -rf "$dir"
+    if ! python3 -I "$HERE/extract-packages.py" "$pkg" "$dir" > /dev/null 2> "$OUT_DIR/package-$n.log"; then
+      error "cannot unpack $pkg: $(log_excerpt < "$OUT_DIR/package-$n.log")"
+      continue
+    fi
+    FINDINGS="$found" run_gitleaks "$dir" "gitleaks-package-$n" gitleaks-package "$dir/" "$pkg!/" \
+      "${GITLEAKS_CONFIG:-$HERE/gitleaks-archives.toml}"
+  done < <(find "$SCAN_PATH" -type f \( -iname '*.deb' -o -iname '*.rpm' \) -print0 2> /dev/null)
+  rm -rf "$dir"
+  # Allowlist paths are matched against the path inside the package: the
+  # installed path for its files, as for an image, and control/<name> or
+  # rpm-header for its maintainer scripts.
+  jq -c --slurpfile allow "$OUT_DIR/allowlist.json" '. as $f
+    | ($f.file | sub("^.*?!/"; "") | sub("^data/"; "/")) as $path
+    | select(all($allow[0][]; . as $a | ($f.rule != $a.detector) or ($path | test($a.path) | not)))' \
+    "$found" >> "$FINDINGS"
+  [ "$n" -gt 0 ] && scanned+=("$n package(s)")
+  return 0
 }
 
 # Pins a registry image to the digest of its index or manifest, once, so the
@@ -424,10 +457,6 @@ scan_provenance() {
 }
 
 scan_image() {
-  local allow=("$HERE/default-allowlist.json")
-  [ -n "$ALLOWLIST" ] && allow+=("$ALLOWLIST")
-  jq -s 'add' "${allow[@]}" > "$OUT_DIR/allowlist.json"
-
   case "$SCAN_IMAGE" in
     docker://*|file://*) ;;
     *) resolve_image || return 0 ;;
@@ -455,6 +484,10 @@ scan_image() {
   [ "$SCAN_ATTESTATIONS" = "true" ] && scan_provenance
   return 0
 }
+
+allow=("$HERE/default-allowlist.json")
+[ -n "$ALLOWLIST" ] && allow+=("$ALLOWLIST")
+jq -s 'add' "${allow[@]}" > "$OUT_DIR/allowlist.json"
 
 [ -n "$SCAN_PATH" ] && scan_folder
 [ -n "$SCAN_IMAGE" ] && scan_image
