@@ -52,6 +52,10 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ inputs.go-version }}
+          # Callers run this on pull requests, where no default-branch cache
+          # exists to restore, so every PR would save its own multi-GB cache
+          # and evict the caller's CI caches from the 10 GB repo limit.
+          cache: false
 
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52  # v3.0.0
