@@ -1,7 +1,8 @@
 ---
 name: Secret scan
 description: >-
-  Scan a build folder (gitleaks) and/or a container image (trufflehog on every
+  Scan a build folder (gitleaks, including the text files and maintainer
+  scripts inside .deb and .rpm packages; gitleaks skips binaries) and/or a container image (trufflehog on every
   layer and platform, gitleaks on archives inside the image and on its
   provenance attestation) for secrets before
   the image is published. Fails the job on a finding and fails closed when a
@@ -9,7 +10,7 @@ description: >-
 
 inputs:
   path:
-    description: "Build folder to scan before the image is built. Leave empty to skip."
+    description: "Build folder to scan before the image is built. Packages in it need python3, and zstd for zstd-compressed ones. Leave empty to skip."
     required: false
     default: ""
   image:
@@ -42,7 +43,7 @@ inputs:
     required: false
     default: ""
   allowlist:
-    description: "Path to a JSON allowlist for image and provenance findings: [{detector, path, reason}], path is a regex."
+    description: "Path to a JSON allowlist for image, package and provenance findings: [{detector, path, reason}], path is a regex matched against the path inside the image, or inside the package (the installed path, or control/<name> or rpm-header for package scripts)."
     required: false
     default: ""
   enforce:

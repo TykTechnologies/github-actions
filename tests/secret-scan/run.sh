@@ -159,6 +159,131 @@ else
   fail=1
 fi
 
+# Packages: gitleaks cannot open .deb or .rpm, so the folder scan unpacks them.
+# Built with nfpm, which goreleaser uses, from PATH or its pinned image.
+P="$W/pkg"
+rm -rf "$P" && mkdir -p "$P/src"
+printf 'token = "%s"\n' "$(cat "$TOKEN_FILE")" > "$P/src/app.conf"
+printf '#!/bin/sh\nexport GH_TOKEN=%s\n' "$(cat "$TOKEN_FILE")" > "$P/src/postinst.sh"
+printf '#!/bin/sh\necho ok\n' > "$P/src/clean.sh"
+nfpm_pkg() {
+  if command -v nfpm > /dev/null; then
+    nfpm "$@"
+  else
+    docker run --rm -u "$(id -u):$(id -g)" -v "$P:$P" -w "$P" goreleaser/nfpm:v2.43.4 "$@"
+  fi
+}
+# $1 name, $2 packager, $3 compression, $4 file to install, $5 postinstall script (optional)
+make_pkg() {
+  mkdir -p "$P/$1"
+  {
+    printf 'name: %s\nversion: 1.0.0\narch: all\nmaintainer: test\n' "$1"
+    printf 'contents:\n  - src: %s\n    dst: /etc/t/%s\n' "$4" "$(basename "$4")"
+    printf 'deb:\n  compression: %s\nrpm:\n  compression: %s\n' "$3" "$3"
+    [ -n "${5:-}" ] && printf 'scripts:\n  postinstall: %s\n' "$5"
+  } > "$P/$1.yaml"
+  if ! nfpm_pkg package -f "$P/$1.yaml" -p "$2" -t "$P/$1/" > "$P/$1.log" 2>&1 ||
+     [ -z "$(find "$P/$1" -name "*.$2")" ]; then
+    echo "FAIL  cannot build package $1"; sed 's/^/        /' "$P/$1.log"; fail=1
+  fi
+}
+for packager in deb rpm; do
+  for c in gzip xz zstd; do
+    make_pkg "leak-$packager-$c" "$packager" "$c" "$P/src/app.conf"
+    if check "package-$packager-$c" 1 SCAN_PATH="$P/leak-$packager-$c" &&
+       ! grep -q "\.$packager!/data/etc/t/app.conf" "$W/out/package-$packager-$c.log"; then
+      echo "FAIL  package-$packager-$c finding does not name the file in the package"; fail=1
+    fi
+  done
+  make_pkg "script-$packager" "$packager" gzip "$P/src/clean.sh" "$P/src/postinst.sh"
+  check "package-$packager-script" 1 SCAN_PATH="$P/script-$packager"
+  make_pkg "clean-$packager" "$packager" gzip "$P/src/clean.sh"
+  check "package-$packager-clean" 0 SCAN_PATH="$P/clean-$packager"
+  printf '[{"detector":"github-pat","path":"^/etc/t/app\\\\.conf$","reason":"test"}]' > "$P/allow.json"
+  check "package-$packager-allowlisted" 0 SCAN_PATH="$P/leak-$packager-gzip" ALLOWLIST="$P/allow.json"
+done
+# Maintainer scripts are allowlisted by their path inside the package.
+printf '[{"detector":"github-pat","path":"^control/postinst$","reason":"test"}]' > "$P/allow-deb-script.json"
+check package-deb-script-allowlisted 0 SCAN_PATH="$P/script-deb" ALLOWLIST="$P/allow-deb-script.json"
+printf '[{"detector":"github-pat","path":"^rpm-header$","reason":"test"}]' > "$P/allow-rpm-script.json"
+check package-rpm-script-allowlisted 0 SCAN_PATH="$P/script-rpm" ALLOWLIST="$P/allow-rpm-script.json"
+
+# A package that cannot be read in full fails the scan instead of passing
+# with part of it scanned.
+for packager in deb rpm; do
+  mkdir -p "$P/cut-$packager"
+  pkg=$(find "$P/leak-$packager-gzip" -name "*.$packager")
+  head -c "$(($(wc -c < "$pkg") - 100))" "$pkg" > "$P/cut-$packager/cut.$packager"
+  check "package-$packager-cut" 2 SCAN_PATH="$P/cut-$packager"
+done
+mkdir -p "$P/malformed/nodata" "$P/malformed/cut-tar" "$P/malformed/bad-zstd"
+python3 -I - "$P/malformed" "$(cat "$TOKEN_FILE")" <<'PY'
+import gzip, io, subprocess, sys, tarfile
+out, token = sys.argv[1], sys.argv[2].encode()
+def tar(files):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for name, data in files:
+            i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+    return buf.getvalue()
+def deb(path, members):
+    with open(path, "wb") as f:
+        f.write(b"!<arch>\n")
+        for name, body in [(b"debian-binary", b"2.0\n")] + members:
+            f.write(name.ljust(16) + b"0".ljust(12) + b"0".ljust(6) * 2 + b"100644".ljust(8) + str(len(body)).encode().ljust(10) + b"`\n" + body)
+            if len(body) % 2: f.write(b"\n")
+control = (b"control.tar.gz", gzip.compress(tar([("./control", b"Package: t\n")])))
+first = tar([("./etc/a.conf", b"a\n")])[:1024]
+leak = b'token = "' + token + b'"\n'
+deb(out + "/nodata/t.deb", [control])
+# A valid gzip stream holding a tar archive that stops after one file.
+deb(out + "/cut-tar/t.deb", [control, (b"data.tar.gz", gzip.compress(first))])
+# Two zstd frames, the second corrupt: zstd stops partway with an error.
+zstd = lambda data: subprocess.run(["zstd", "-qc"], input=data, capture_output=True, check=True).stdout
+bad = bytearray(zstd(tar([("./etc/z.conf", leak)])))
+for k in range(12, len(bad) - 4): bad[k] ^= 0x5A
+deb(out + "/bad-zstd/t.deb", [control, (b"data.tar.zst", zstd(first) + bytes(bad))])
+PY
+for c in nodata cut-tar bad-zstd; do
+  check "package-$c" 2 SCAN_PATH="$P/malformed/$c"
+done
+
+# The package extractor only writes regular files inside its destination.
+python3 -I - "$P/hostile.deb" <<'PY'
+import io, sys, tarfile
+def tgz(entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, kind, target in entries:
+            i = tarfile.TarInfo(name)
+            if kind == "file":
+                i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+            else:
+                i.type, i.linkname = kind, target; t.addfile(i)
+    return buf.getvalue()
+data = tgz([
+    ("./ok/good.conf", "file", ""), ("../escape.conf", "file", ""),
+    ("./a/../../escape2.conf", "file", ""), ("/abs.conf", "file", ""),
+    ("./link", tarfile.SYMTYPE, "/etc/passwd"), ("./dir", tarfile.SYMTYPE, "/tmp"),
+    ("./dir/through-link.conf", "file", ""), ("./hard", tarfile.LNKTYPE, "./ok/good.conf"),
+])
+with open(sys.argv[1], "wb") as f:
+    f.write(b"!<arch>\n")
+    for name, body in ((b"debian-binary", b"2.0\n"), (b"control.tar.gz", tgz([("./control", "file", "")])), (b"data.tar.gz", data)):
+        f.write(name.ljust(16) + b"0".ljust(12) + b"0".ljust(6) * 2 + b"100644".ljust(8) + str(len(body)).encode().ljust(10) + b"`\n" + body)
+        if len(body) % 2: f.write(b"\n")
+PY
+rm -rf "$P/extract" && mkdir -p "$P/extract"
+written=$(python3 -I "$HERE/../../.github/actions/secret-scan/extract-packages.py" "$P/hostile.deb" "$P/extract/dest")
+found=$(cd "$P/extract" && find . -type f | sort | tr '\n' ' ')
+if [ "$written" = "4" ] && [ "$found" = "./dest/control/control ./dest/data/abs.conf ./dest/data/dir/through-link.conf ./dest/data/ok/good.conf " ] &&
+   [ -z "$(find "$P/extract" -type l)" ] && [ ! -e /tmp/through-link.conf ]; then
+  echo "ok    package extractor writes only safe files"
+else
+  echo "FAIL  package extractor wrote $written file(s): $found"
+  fail=1
+fi
+
 # Registry images with a single manifest (classic build, or buildx without
 # provenance) are scanned by digest, and an image the job already has locally
 # is never removed: the job's next docker tag / push must still work.
