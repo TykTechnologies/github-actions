@@ -531,7 +531,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       jq -r 'def cell: gsub("[\r\n]"; " ") | gsub("\\|"; "\\|") | gsub("`"; "'"'"'");
         "| \(.tool) | \(.rule) | `\(.file | cell)` | \(.platform) | \(.layer[0:19]) |"' "$FINDINGS"
       echo
-      echo "Rotate any real credential first, then remove it from the build. False positives go in the allowlist, reviewed by the security team."
+      echo "Rotate any real credential first, then remove it from the build. False positives go in the allowlist, each entry with a reason, through normal PR review."
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi
