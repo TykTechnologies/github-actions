@@ -28,10 +28,17 @@ False positives:
 
 - Build folder: pass `gitleaks-config`, a `.gitleaks.toml` that starts with `[extend]` and `useDefault = true`, then adds `[[allowlists]]` paths. Nothing inside the scanned folder or the working directory changes the rules: the action always passes its own config, ignores `gitleaks:allow` comments and does not read `.gitleaksignore` from the working directory. gitleaks always applies a `.gitleaksignore` at the root of the scanned folder, so the action reports that file as a finding (`unreviewed-gitleaksignore`).
 - Archives in the image: by default all gitleaks rules except `generic-api-key`, which matches identifiers in minified JavaScript bundles. A `gitleaks-config` replaces this.
-- Image layers: a JSON list of `{"detector": "...", "path": "<regex>", "reason": "..."}`; a malformed list or regex fails the scan. A default entry for dpkg checksum files in base images is built in.
+- Image layers: a JSON list of `{"detector": "...", "path": "<regex>", "reason": "..."}`. Every entry needs a non-empty `reason` saying why the match is harmless; a malformed list, a bad regex or a missing reason fails the scan. A default entry for dpkg checksum files in base images is built in.
 - Provenance attestation: the same `allowlist`. A secret-named build arg has detector `secret-named-build-arg` and path `build-arg:<NAME>`, for example `{"detector": "secret-named-build-arg", "path": "^build-arg:GPG_KEY_ID$", "reason": "key ID, not a key"}`; a gitleaks finding has its gitleaks rule as detector and path `provenance attestation`. The gitleaks rules are the defaults, or `gitleaks-config` when given.
 
-The `gitleaks-config` and `allowlist` files should be reviewed by the security team (CODEOWNERS).
+The `gitleaks-config` and `allowlist` files are ignore lists for false positives (test tokens in libraries, random strings in binaries, public key IDs). Developers maintain them through normal PR review; the `reason` field and the PR history keep each entry auditable.
+
+On a finding:
+
+1. **Real secret:** rotate or revoke it first, then remove it from the build and rerun. Rotating comes first because the secret may already be in a pushed private image or a log. Tell the security team.
+2. **False positive:** open a PR adding the narrowest entry that clears it (exact detector, anchored path) with a `reason`, then rerun the release.
+
+Never allowlist a finding to unblock a release without checking which of the two it is.
 
 Reports are written to `$RUNNER_TEMP/secret-scan-results`. trufflehog's raw output there contains the secret values: never upload that folder as an artifact. The findings alone (tool, rule, file, platform, layer; no values) are in its `report/findings.jsonl`, whose path is the `report` output. The file is on the runner, so read it in a later step of the same job, with `if: always()` when `enforce` is on.
 

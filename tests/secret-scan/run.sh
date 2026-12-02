@@ -74,10 +74,14 @@ jq -r '.[].Fingerprint' "$W/fp2.json" >> "$W/f-cwd/.gitleaksignore"
 (cd "$W/f-cwd" && check cwd-gitleaksignore 1 SCAN_PATH=build) || fail=1
 
 # Allowlist must be well formed.
-echo '[{"detector":"Box"}]' > "$W/bad-allowlist-1.json"
-echo '[{"detector":"Box","path":"(unclosed"}]' > "$W/bad-allowlist-2.json"
+echo '[{"detector":"Box","reason":"r"}]' > "$W/bad-allowlist-1.json"
+echo '[{"detector":"Box","path":"(unclosed","reason":"r"}]' > "$W/bad-allowlist-2.json"
 check allowlist-without-path 2 SCAN_IMAGE="docker://secret-scan-test/c01" ALLOWLIST="$W/bad-allowlist-1.json"
 check allowlist-bad-regex 2 SCAN_IMAGE="docker://secret-scan-test/c01" ALLOWLIST="$W/bad-allowlist-2.json"
+echo '[{"detector":"Box","path":"^/x$"}]' > "$W/bad-allowlist-3.json"
+echo '[{"detector":"Box","path":"^/x$","reason":"  "}]' > "$W/bad-allowlist-4.json"
+check allowlist-without-reason 2 SCAN_IMAGE="docker://secret-scan-test/c01" ALLOWLIST="$W/bad-allowlist-3.json"
+check allowlist-blank-reason 2 SCAN_IMAGE="docker://secret-scan-test/c01" ALLOWLIST="$W/bad-allowlist-4.json"
 
 # A file name with a newline cannot start a workflow command of its own.
 mkdir -p "$W/f-newline"

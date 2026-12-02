@@ -91,8 +91,9 @@ fi
 
 if [ -n "$ALLOWLIST" ] && ! jq -e 'type == "array" and all(.[];
       type == "object" and (.detector | type) == "string" and (.path | type) == "string"
+      and (.reason | type) == "string" and (.reason | test("\\S"))
       and ((.path as $re | "" | test($re)) or true))' "$ALLOWLIST" > /dev/null 2>&1; then
-  echo "::error title=secret-scan::allowlist must be a JSON list of {detector, path, reason} with path a valid regex: $ALLOWLIST" >&2
+  echo "::error title=secret-scan::allowlist must be a JSON list of {detector, path, reason} with path a valid regex and a non-empty reason: $ALLOWLIST" >&2
   exit 2
 fi
 
