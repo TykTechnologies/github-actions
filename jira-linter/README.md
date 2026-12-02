@@ -10,6 +10,8 @@ fetches issue details, validates ticket status, and updates PR descriptions with
 - Fetches Jira issue details (title, status) via Jira API
 - Updates PR description with ticket information
 - Warns when the issue status is not one of the accepted statuses (does not fail the check)
+- Ignores keys that never name the delivery ticket: CVE board keys (`CVE-123`), CVE identifiers (`CVE-2026-12345`) and `release-X` in branch names (for example backport branches `merge/release-5.13/<sha>/TT-123`)
+- Warns when the PR title or branch references a CVE board key, because Jira would link the PR to that ticket instead of the delivery ticket (does not fail the check). The warning is neutral on purpose: some repositories are public. Shared cases: [`testdata/ticket-detection-cases.json`](../testdata/ticket-detection-cases.json)
 - Provides clear error messages for validation failures
 
 ## Usage
