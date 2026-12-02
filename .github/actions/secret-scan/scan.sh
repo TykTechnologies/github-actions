@@ -91,8 +91,9 @@ fi
 
 if [ -n "$ALLOWLIST" ] && ! jq -e 'type == "array" and all(.[];
       type == "object" and (.detector | type) == "string" and (.path | type) == "string"
+      and (.reason | type) == "string" and (.reason | test("\\S"))
       and ((.path as $re | "" | test($re)) or true))' "$ALLOWLIST" > /dev/null 2>&1; then
-  echo "::error title=secret-scan::allowlist must be a JSON list of {detector, path, reason} with path a valid regex: $ALLOWLIST" >&2
+  echo "::error title=secret-scan::allowlist must be a JSON list of {detector, path, reason} with path a valid regex and a non-empty reason: $ALLOWLIST" >&2
   exit 2
 fi
 
@@ -530,7 +531,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       jq -r 'def cell: gsub("[\r\n]"; " ") | gsub("\\|"; "\\|") | gsub("`"; "'"'"'");
         "| \(.tool) | \(.rule) | `\(.file | cell)` | \(.platform) | \(.layer[0:19]) |"' "$FINDINGS"
       echo
-      echo "Rotate any real credential first, then remove it from the build. False positives go in the allowlist, reviewed by the security team."
+      echo "Rotate any real credential first, then remove it from the build. False positives go in the allowlist, each entry with a reason, through normal PR review."
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi
