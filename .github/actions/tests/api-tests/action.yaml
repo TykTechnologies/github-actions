@@ -26,6 +26,27 @@ runs:
         API_MARKERS: ${{ inputs.api_markers }}
       run: |
           pip install --no-deps -r requirements.txt
+          # Send the secret the Gateway in the tyk-pro environment is configured
+          # with. pytest_ci.ini sets TYK_TEST_GW_SECRET too and pytest-env lets the
+          # ini win over the environment, so rewrite it there as well. Without
+          # the tyk-pro config, keep the value the tests were written for.
+          gw_secret=352d20ee67be67f6340b4c0605b044b7
+          gw_conf="$GITHUB_WORKSPACE/auto/pro-ha/tyk.conf"
+          if [ -f "$gw_conf" ]; then
+            gw_secret=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["secret"])' "$gw_conf")
+          fi
+          if ! [[ "$gw_secret" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::unexpected Gateway secret format in $gw_conf"
+            exit 1
+          fi
+          echo "::add-mask::$gw_secret"
+          python3 - "$gw_secret" pytest_ci.ini <<'PY'
+          import re, sys
+          secret, path = sys.argv[1], sys.argv[2]
+          text = open(path).read()
+          text = re.sub(r"(?m)^(\s*TYK_TEST_GW_SECRET=).*$", lambda m: m.group(1) + secret, text)
+          open(path, "w").write(text)
+          PY
           cat >pytest.env <<-EOF
           TYK_TEST_BASE_URL=http://localhost:3000/
           TYK_TEST_GW_URL=https://localhost:8080/
@@ -36,7 +57,7 @@ runs:
           TYK_TEST_MONGODB=localhost:27017
           TYK_TEST_REDIS=localhost
           TYK_TEST_DB_ADMIN=12345
-          TYK_TEST_GW_SECRET=352d20ee67be67f6340b4c0605b044b7
+          TYK_TEST_GW_SECRET=${gw_secret}
           TYK_TEST_DB_NAME=tyk_analytics
           TYK_TEST_FEDERATION_HOST=federation
           TYK_TEST_GRAPHQL_FAKER_HOST=graphql-faker
