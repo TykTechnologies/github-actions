@@ -1,0 +1,15 @@
+{
+  "description": "Shared cases for finding the Jira delivery ticket in a PR title or branch name. Used by jira-linter (Go), branch-suggestion (JS) and release-bot.yaml (shell). Keys from the CVE project (CVE board keys such as CVE-123, and the first part of CVE identifiers such as CVE-2026-12345) are never treated as the delivery ticket. 'nonDeliveryKey' is true when the text contains a CVE board key, which jira-linter reports as a warning.",
+  "cases": [
+    { "input": "merge/release-5.13/9f3c2ab/TT-12345", "expected": "TT-12345", "nonDeliveryKey": false, "note": "backport branch created by release-bot" },
+    { "input": "[CVE-2026-12345] TT-12345: bump lib", "expected": "TT-12345", "nonDeliveryKey": false, "note": "CVE identifier before the ticket" },
+    { "input": "TT-12345: bump lib (CVE-2026-12345)", "expected": "TT-12345", "nonDeliveryKey": false, "note": "CVE identifier after the ticket" },
+    { "input": "CVE-2026-12345", "expected": null, "nonDeliveryKey": false, "note": "CVE identifier only" },
+    { "input": "CVE-123-bump-lib", "expected": null, "nonDeliveryKey": true, "note": "CVE board key only" },
+    { "input": "Merging to release-5.13: CVE-123 bump lib", "expected": null, "nonDeliveryKey": true, "note": "backport title with CVE board key only" },
+    { "input": "Merging to release-5.13: TT-12345 bump lib (CVE-123)", "expected": "TT-12345", "nonDeliveryKey": true, "note": "delivery ticket plus CVE board key" },
+    { "input": "feat/TT-17507/refactor-jira-linter-auth", "expected": "TT-17507", "nonDeliveryKey": false, "note": "regular branch" },
+    { "input": "bugfix/ABC-999", "expected": "ABC-999", "nonDeliveryKey": false, "note": "other projects still work" },
+    { "input": "main", "expected": null, "nonDeliveryKey": false, "note": "no key" }
+  ]
+}
