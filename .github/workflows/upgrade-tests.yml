@@ -68,7 +68,7 @@ jobs:
         image: kennethreitz/httpbin
     runs-on: ${{ inputs.runs_on }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         arch:
           - amd64
@@ -93,7 +93,13 @@ jobs:
           echo 'FROM ${{ matrix.distro }}
           ARG TARGETARCH
           COPY ${{ inputs.package_name }}*_${TARGETARCH}.deb /${{ inputs.package_name }}.deb
-          RUN apt-get update && apt-get install -y curl
+          # apt-get update exits 0 even when every mirror times out, so retry the update+install pair as one unit
+          RUN for i in 1 2 3 4 5; do \
+                apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+                && apt-get -o Acquire::Retries=3 install -y --no-install-recommends curl ca-certificates \
+                && exit 0; \
+                echo "apt attempt $i failed, retrying in $((i*20))s"; sleep $((i*20)); \
+              done; exit 1
           # TODO(security): curl|bash - consider fetching script and verifying checksum before execution
           RUN curl -fsSL https://packagecloud.io/install/repositories/tyk/${{ inputs.upgrade_repo }}/script.deb.sh | bash || echo "Repository setup failed, but continuing" # SECURITY: accepted risk, see TODO above
           RUN apt-get install -y ${{ inputs.package_name }}=${{ needs.setup.outputs.from_ver }} || echo "Previous version not found, testing fresh install"
