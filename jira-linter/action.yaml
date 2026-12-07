@@ -41,6 +41,7 @@ runs:
           -e GITHUB_REPOSITORY \
           -e JL_PR_NUMBER \
           -e JL_PR_TITLE \
+          -e JL_REPO_PRIVATE \
           754489498669.dkr.ecr.eu-central-1.amazonaws.com/jira-linter:latest \
           --branch="$BRANCH_NAME" 2> ${{ github.action_path }}/stderr.txt
       env:
@@ -51,6 +52,9 @@ runs:
         GITHUB_REPOSITORY: ${{ github.repository }}
         JL_PR_NUMBER: ${{ github.event.pull_request.number }}
         JL_PR_TITLE: ${{ github.event.pull_request.title }}
+        # The Jira summary is added to the PR description only when this is
+        # true, so a public repository never shows a ticket title.
+        JL_REPO_PRIVATE: ${{ github.event.repository.private }}
     - name: Prepare Failure Comment Body
       if: steps.linter_step.outcome == 'failure'
       shell: bash
