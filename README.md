@@ -312,8 +312,10 @@ Inputs:
 - `tools_ref` (optional, default `production`): ref of this repo to build
   `doconly` from.
 
-Output: `docs_only` is `'true'` for a docs-only PR and empty otherwise. Test
-for `== 'true'`, so that anything unexpected runs the full pipeline.
+Output: `docs_only` is `'true'` for a docs-only PR, `'false'` otherwise, and
+empty if detection did not run or failed. Test for `== 'true'` (or
+`!= 'true'`), never for truthiness, so that anything unexpected runs the full
+pipeline.
 
 Example usage:
 

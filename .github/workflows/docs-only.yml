@@ -27,7 +27,7 @@ on:
         type: string
     outputs:
       docs_only:
-        description: "'true' when the PR changes only docs; empty otherwise (run everything)"
+        description: "'true' for a docs-only PR, 'false' otherwise; empty if detection did not run or failed"
         value: ${{ jobs.detect.outputs.docs_only }}
 
 permissions:
@@ -77,6 +77,6 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           go -C .doconly-tools/doconly build -o "$RUNNER_TEMP/doconly" .
-          git fetch --no-tags origin "+$BASE_REF:refs/remotes/origin/$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
           base=$(git merge-base HEAD "origin/$BASE_REF")
           "$RUNNER_TEMP/doconly" -base "$base" -head HEAD
