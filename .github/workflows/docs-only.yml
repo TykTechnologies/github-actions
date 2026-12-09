@@ -1,0 +1,82 @@
+# yamllint disable rule:line-length
+---
+name: Docs-only detection
+
+# Tells the caller whether a pull request changes only documentation:
+# Markdown files and comments in Go files. Callers use the docs_only output
+# to skip slow jobs (DB test matrices, release builds) for such PRs.
+# See docs/workflows/docs-only.md.
+
+on:
+  workflow_call:
+    inputs:
+      full_ci_label:
+        description: 'PR label that forces docs_only=false, so everything runs'
+        required: false
+        default: 'full-ci'
+        type: string
+      runs_on:
+        description: 'Runner label for the detection job'
+        required: false
+        default: 'ubuntu-latest'
+        type: string
+      tools_ref:
+        description: 'Ref of TykTechnologies/github-actions to build doconly from'
+        required: false
+        default: 'production'
+        type: string
+    outputs:
+      docs_only:
+        description: "'true' for a docs-only PR, 'false' otherwise; empty if detection did not run or failed"
+        value: ${{ jobs.detect.outputs.docs_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect docs-only changes
+    # Only pull requests can be docs-only. With the full-ci label the job is
+    # skipped, docs_only is empty and the caller runs everything.
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, inputs.full_ci_label)
+    runs-on: ${{ inputs.runs_on }}
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          # Blobless: doconly fetches only the blobs it reads. Callers may be
+          # private, so those fetches need the (read-only) token kept.
+          filter: blob:none
+          submodules: false
+
+      # Only trusted code runs: doconly comes from this repo, never the PR.
+      - name: Checkout doconly
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: TykTechnologies/github-actions
+          ref: ${{ inputs.tools_ref }}
+          path: .doconly-tools
+          sparse-checkout: doconly
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: .doconly-tools/doconly/go.mod
+          cache: false
+
+      - name: Detect docs-only changes
+        id: detect
+        # On failure docs_only stays unset and the caller runs everything.
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          go -C .doconly-tools/doconly build -o "$RUNNER_TEMP/doconly" .
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          base=$(git merge-base HEAD "origin/$BASE_REF")
+          "$RUNNER_TEMP/doconly" -base "$base" -head HEAD
