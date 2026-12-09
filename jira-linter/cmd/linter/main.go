@@ -367,9 +367,18 @@ func getJiraIssue(config *Config, issueID string) (*jira.Issue, error) {
 	return issue, nil
 }
 
-func updatePRDescription(config *Config, issue *jira.Issue) error {
+// ticketDetails renders the section added to the PR description. The Jira
+// summary is included only for a private repository: ticket titles are
+// internal, and in a public repository anyone can read the pull request.
+func ticketDetails(issue *jira.Issue, repoPrivate bool, now time.Time) string {
 	issueLink := fmt.Sprintf("%s/browse/%s", jiraSiteURL, issue.Key)
-	jiraInfo := fmt.Sprintf(`
+
+	summaryRow := ""
+	if repoPrivate {
+		summaryRow = fmt.Sprintf("| Summary | %s |\n", issue.Fields.Summary)
+	}
+
+	return fmt.Sprintf(`
 ### Ticket Details
 
 <details>
@@ -380,17 +389,20 @@ func updatePRDescription(config *Config, issue *jira.Issue) error {
 |         |    |
 |---------|----|
 | Status  | %s |
-| Summary | %s |
-
+%s
 Generated at: %s
 
 </details>
 `,
 		issueLink, issue.Key, issue.Key,
 		issue.Fields.Status.Name,
-		issue.Fields.Summary,
-		time.Now().UTC().Format("2006-01-02 15:04:05"),
+		summaryRow,
+		now.UTC().Format("2006-01-02 15:04:05"),
 	)
+}
+
+func updatePRDescription(config *Config, issue *jira.Issue) error {
+	jiraInfo := ticketDetails(issue, config.RepoPrivate == "true", time.Now())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 	defer cancel()

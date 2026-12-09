@@ -8,7 +8,7 @@ fetches issue details, validates ticket status, and updates PR descriptions with
 - Extracts Jira issue IDs from branch names (e.g., `ABC-123`)
 - Validates that PR title contains matching Jira ticket ID
 - Fetches Jira issue details (title, status) via Jira API
-- Updates PR description with ticket information
+- Updates PR description with ticket information: key, link and status, and the ticket title only in a private repository
 - Warns when the issue status is not one of the accepted statuses (does not fail the check)
 - Ignores keys that never name the delivery ticket: CVE board keys (`CVE-123`), CVE identifiers (`CVE-2026-12345`) and `release-X` in branch names (for example backport branches `merge/release-5.13/<sha>/TT-123`)
 - Warns when the PR title or branch references a CVE board key, because Jira would link the PR to that ticket instead of the delivery ticket (does not fail the check). The warning is neutral on purpose: some repositories are public. Shared cases: [`testdata/ticket-detection-cases.json`](../testdata/ticket-detection-cases.json)
@@ -50,7 +50,7 @@ jobs:
 
 - Automatically extracts branch name from PR context
 - Validates PR title and Jira ticket ID, and warns about an unexpected ticket status
-- Updates PR description with ticket details
+- Updates PR description with ticket details. In a public repository the ticket title is left out, because ticket titles are internal
 - Posts comment on failure with error details
 - Auto-deletes failure comment when validation passes
 
@@ -67,6 +67,7 @@ export JL_PR_NUMBER=123
 export JL_PR_TITLE="ABC-123: Your PR title"
 export GITHUB_TOKEN="your-github-token"
 export GITHUB_REPOSITORY="owner/repo"
+export JL_REPO_PRIVATE=true  # optional: add the ticket title to the PR description
 ```
 
 **Command:**

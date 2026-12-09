@@ -3,7 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/andygrunwald/go-jira"
 )
@@ -168,3 +171,83 @@ func TestValidateJiraIssue(t *testing.T) {
 		t.Error("invalid status should error")
 	}
 }
+
+func TestTicketDetails(t *testing.T) {
+	issue := &jira.Issue{
+		Key: "TT-123",
+		Fields: &jira.IssueFields{
+			Summary: "internal ticket title",
+			Status:  &jira.Status{Name: "In Dev"},
+		},
+	}
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+	private := ticketDetails(issue, true, now)
+	wantPrivate := `
+### Ticket Details
+
+<details>
+<summary>
+<a href="https://tyktech.atlassian.net/browse/TT-123" title="TT-123" target="_blank">TT-123</a>
+</summary>
+
+|         |    |
+|---------|----|
+| Status  | In Dev |
+| Summary | internal ticket title |
+
+Generated at: 2026-12-07 12:00:00
+
+</details>
+`
+	if private != wantPrivate {
+		t.Errorf("private repository section:\n%s\nwant:\n%s", private, wantPrivate)
+	}
+
+	public := ticketDetails(issue, false, now)
+	if strings.Contains(public, issue.Fields.Summary) || strings.Contains(public, "| Summary |") {
+		t.Errorf("public repository section must not contain the summary:\n%s", public)
+	}
+	for _, want := range []string{"TT-123", "| Status  | In Dev |", "Generated at: 2026-12-07 12:00:00"} {
+		if !strings.Contains(public, want) {
+			t.Errorf("public repository section is missing %q:\n%s", want, public)
+		}
+	}
+}
+
+func TestLoadConfigRepoPrivate(t *testing.T) {
+	tests := []struct {
+		name  string
+		value *string
+		want  string
+	}{
+		{"private", ptr("true"), "true"},
+		{"public", ptr("false"), "false"},
+		{"empty", ptr(""), ""},
+		{"unset", nil, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("JL_JIRA_BASEURL", "https://jira.example")
+			t.Setenv("JL_JIRA_READAUTH", "dGVzdA==")
+			t.Setenv("JL_PR_NUMBER", "1")
+			t.Setenv("JL_REPO_PRIVATE", "")
+			if tt.value == nil {
+				os.Unsetenv("JL_REPO_PRIVATE")
+			} else {
+				t.Setenv("JL_REPO_PRIVATE", *tt.value)
+			}
+
+			config, err := loadConfig()
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if config.RepoPrivate != tt.want {
+				t.Errorf("RepoPrivate = %q, want %q", config.RepoPrivate, tt.want)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
