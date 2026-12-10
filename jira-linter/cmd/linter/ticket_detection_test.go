@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,4 +91,34 @@ func TestNonDeliveryKeyWarningIsNeutral(t *testing.T) {
 
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// A PR whose only key is a CVE board key passes in soft mode: validateBranchAndTitle returns
+// errOnlyNonDeliveryKey, and run() then skips Jira, so the ticket is never read or linked.
+func TestValidateBranchAndTitleNonDeliveryOnly(t *testing.T) {
+	tests := []struct {
+		name, branch, title string
+		want                string
+		wantSoft, wantErr   bool
+	}{
+		{"CVE board key only", "fix/cve-123-bump-lib", "CVE-123: Bump lib", "", true, true},
+		{"release-bot backport of a CVE-only PR", "merge/release-5.16/9f3c2ab", "Merging to release-5.16: CVE-123 bump lib", "", true, true},
+		{"delivery ticket plus CVE board key", "fix/cve-123-bump-lib", "TT-12345: Bump lib", "TT-12345", false, false},
+		{"CVE identifier only still fails", "feature-branch", "Bump lib (CVE-2026-12345)", "", false, true},
+		{"no key still fails", "feature-branch", "Add new feature", "", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := validateBranchAndTitle(&Config{PR: PRConfig{Title: tt.title}}, tt.branch)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if errors.Is(err, errOnlyNonDeliveryKey) != tt.wantSoft {
+				t.Errorf("soft mode = %v, want %v (err %v)", errors.Is(err, errOnlyNonDeliveryKey), tt.wantSoft, err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

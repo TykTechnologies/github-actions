@@ -10,10 +10,11 @@ if (!process.env.JIRA_READ_AUTH) {
 }
 /**
  * Projects whose keys never name the delivery ticket:
- * CVE board keys (CVE-123) and the first part of CVE identifiers (CVE-2026-12345).
+ * CVE board keys (CVE-123), the first part of CVE identifiers (CVE-2026-12345)
+ * and RELEASE-X (release branch names, e.g. [RELEASE-5.13]).
  * Shared cases: testdata/ticket-detection-cases.json (also used by jira-linter and release-bot).
  */
-const NON_DELIVERY_PROJECTS = new Set(['CVE']);
+const NON_DELIVERY_PROJECTS = new Set(['CVE', 'RELEASE']);
 
 /**
  * Extract the Jira delivery ticket key from text (e.g., PR title, branch name)
@@ -167,13 +168,9 @@ async function main() {
     }
 
     // Priority 2: Try to extract from PR title (if not found in branch name)
+    // (also when the title is just a key, so non-delivery keys are always filtered)
     if (!ticketKey && prTitle) {
-        // Check if prTitle is already a valid ticket key format
-        if (prTitle.match(/^[A-Z]{2,}-\d+$/)) {
-            ticketKey = prTitle;
-        } else {
-            ticketKey = extractJiraTicket(prTitle);
-        }
+        ticketKey = extractJiraTicket(prTitle);
     }
 
     if (!ticketKey) {

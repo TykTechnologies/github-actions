@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -75,6 +76,12 @@ func run() error {
 	}
 
 	issueID, err := validateBranchAndTitle(config, *branchName)
+	if errors.Is(err, errOnlyNonDeliveryKey) {
+		// Soft mode: the warning was already logged. The key is not read from Jira and
+		// nothing is added to the PR, so the tooling never links or shows that ticket.
+		log("No delivery ticket found; skipping the Jira checks.")
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("failed to validate branch and PR title rules: %w", err)
 	}
@@ -117,6 +124,10 @@ func isBranchWithoutTicketID(branchName string) bool {
 	return false
 }
 
+// errOnlyNonDeliveryKey is returned when the title or branch has no delivery ticket, only a
+// key that never names one (a CVE board key). The check passes with a warning in that case.
+var errOnlyNonDeliveryKey = errors.New("only a non-delivery Jira key found")
+
 func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 	// Check if branch name is a known pattern that shouldn't be searched for ticket IDs
 	branchHasNoTicket := isBranchWithoutTicketID(branchName)
@@ -131,7 +142,7 @@ func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 
 	issueIDInTitle, titleErr := findIssueID(config.PR.Title)
 
-	warnOnNonDeliveryKeys(config.PR.Title, branchName)
+	hasNonDeliveryKey := warnOnNonDeliveryKeys(config.PR.Title, branchName)
 
 	switch {
 	case branchErr == nil && titleErr == nil:
@@ -148,6 +159,10 @@ func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 	case titleErr == nil:
 		// Found only in PR title
 		return issueIDInTitle, nil
+
+	case hasNonDeliveryKey:
+		// No delivery ticket, only a CVE board key: soft mode, see errOnlyNonDeliveryKey
+		return "", errOnlyNonDeliveryKey
 
 	default:
 		// Found in neither
