@@ -105,13 +105,14 @@ jobs:
         run: |
           printf '\nRUN /opt/tyk-gateway/install/setup.sh --listenport=8080 --redishost=localhost --redisport=6379 --domain=""\nCOPY ci/tests/api-functionality/data/api.json /opt/tyk-gateway/apps/\nCMD ["/opt/tyk-gateway/tyk", "--conf", "/opt/tyk-gateway/tyk.conf"]\n' >> Dockerfile
 
+      # No GitHub Actions layer cache in these builds: the new package is copied
+      # in the second step, so no later layer can be reused, and exporting the
+      # layers took ~86 s per leg and ~1 GB of the repo's cache per run.
       - name: install on ${{ matrix.distro }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: "."
           platforms: linux/${{ matrix.arch }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           file: Dockerfile
           push: false
           load: ${{ inputs.run_gateway_tests }}
@@ -180,8 +181,6 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           build-args: |
             RHELARCH=${{ startsWith(matrix.arch, 'arm64') && 'aarch64' || 'x86_64' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           file: Dockerfile
           push: false
           load: ${{ inputs.run_gateway_tests }}
@@ -243,7 +242,5 @@ jobs:
           platforms: linux/amd64
           build-args: |
             RHELARCH=x86_64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           file: Dockerfile
           push: false
