@@ -9,9 +9,17 @@ if (!process.env.JIRA_READ_AUTH) {
     dotenv.config();
 }
 /**
- * Extract JIRA ticket key from text (e.g., PR title, branch name)
+ * Projects whose keys never name the delivery ticket:
+ * CVE board keys (CVE-123), the first part of CVE identifiers (CVE-2026-12345)
+ * and RELEASE-X (release branch names, e.g. [RELEASE-5.13]).
+ * Shared cases: testdata/ticket-detection-cases.json (also used by jira-linter and release-bot).
+ */
+const NON_DELIVERY_PROJECTS = new Set(['CVE', 'RELEASE']);
+
+/**
+ * Extract the Jira delivery ticket key from text (e.g., PR title, branch name)
  * @param {string} text - Text to search
- * @returns {string|null} First JIRA ticket key found, or null
+ * @returns {string|null} First delivery ticket key found, or null
  */
 function extractJiraTicket(text) {
     if (!text) return null;
@@ -19,8 +27,12 @@ function extractJiraTicket(text) {
     // Match pattern: 2+ uppercase letters, dash, 1+ digits
     // Works in titles: "TT-12345: Fix bug"
     // Works in branches: "feature/TT-12345-fix-bug"
-    const match = text.match(/\b([A-Z]{2,})-(\d+)\b/);
-    return match ? match[0] : null;
+    for (const match of text.matchAll(/\b([A-Z]{2,})-(\d+)\b/g)) {
+        if (!NON_DELIVERY_PROJECTS.has(match[1])) {
+            return match[0];
+        }
+    }
+    return null;
 }
 
 
@@ -156,13 +168,9 @@ async function main() {
     }
 
     // Priority 2: Try to extract from PR title (if not found in branch name)
+    // (also when the title is just a key, so non-delivery keys are always filtered)
     if (!ticketKey && prTitle) {
-        // Check if prTitle is already a valid ticket key format
-        if (prTitle.match(/^[A-Z]{2,}-\d+$/)) {
-            ticketKey = prTitle;
-        } else {
-            ticketKey = extractJiraTicket(prTitle);
-        }
+        ticketKey = extractJiraTicket(prTitle);
     }
 
     if (!ticketKey) {

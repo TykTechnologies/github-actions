@@ -9,6 +9,9 @@ on:
       - 'branch-suggestion/**'
       - 'jira-linter/**'
       - 'eol-notifier/**'
+      - 'testdata/**'
+      - 'tests/ticket-detection/**'
+      - '.github/workflows/release-bot.yaml'
       - 'doconly/**'
       - '.github/workflows/ci-test.yml'
   pull_request:
@@ -16,6 +19,9 @@ on:
       - 'branch-suggestion/**'
       - 'jira-linter/**'
       - 'eol-notifier/**'
+      - 'testdata/**'
+      - 'tests/ticket-detection/**'
+      - '.github/workflows/release-bot.yaml'
       - 'doconly/**'
       - '.github/workflows/ci-test.yml'
 
@@ -68,6 +74,18 @@ jobs:
       - name: Run tests
         working-directory: jira-linter
         run: go test ./...
+
+  test-release-bot-jira-id:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release-bot ticket detection against shared cases
+        run: bash tests/ticket-detection/release-bot-jira-id.sh
 
   test-eol-notifier:
     runs-on: ubuntu-latest

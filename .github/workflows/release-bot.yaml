@@ -233,7 +233,9 @@ jobs:
           git checkout -B "${GITHUB_BRANCH}" "origin/${GITHUB_BRANCH}"
 
           # Create a consistent branch name (optionally include JIRA key)
-          JIRA_ID="$(echo "${PR_TITLE}" | grep -oE '[A-Z]{1,10}-[0-9]{1,10}' | head -n 1 || true)"
+          # Delivery ticket only: skip CVE board keys, CVE identifiers and RELEASE-X.
+          # Shared cases: testdata/ticket-detection-cases.json (checked by tests/ticket-detection/release-bot-jira-id.sh).
+          JIRA_ID="$(printf '%s\n' "${PR_TITLE}" | grep -oE '[A-Z]{1,10}-[0-9]{1,10}' | grep -Ev '^(CVE|RELEASE)-' | head -n 1 || true)"
           BRANCH_NAME="merge/${GITHUB_BRANCH}/${GITHUB_CHERRY_PICK_COMMIT}"
           [ -n "${JIRA_ID}" ] && BRANCH_NAME="${BRANCH_NAME}/${JIRA_ID}"
 
