@@ -67,7 +67,7 @@ jobs:
           tar -xzf "$dir/probe.tar.gz" -C "$dir" --strip-components=1 "$asset/probe"
           "$dir/probe" --version
           echo "path=$dir/probe" >> "$GITHUB_OUTPUT"
-      - uses: probelabs/visor@46aff1fc0c6a129ff05811ae7cfa84bd14d195ff # v0.1.200
+      - uses: probelabs/visor@580dd79e96bd014f9729ff66237e0d10529d75b6 # v0.1.201
         if: steps.probe.outcome == 'success'
         timeout-minutes: 15
         with:
