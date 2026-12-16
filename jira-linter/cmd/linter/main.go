@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -75,6 +76,12 @@ func run() error {
 	}
 
 	issueID, err := validateBranchAndTitle(config, *branchName)
+	if errors.Is(err, errOnlyNonDeliveryKey) {
+		// Soft mode: the warning was already logged. The key is not read from Jira and
+		// nothing is added to the PR, so the tooling never links or shows that ticket.
+		log("No delivery ticket found; skipping the Jira checks.")
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("failed to validate branch and PR title rules: %w", err)
 	}
@@ -117,6 +124,10 @@ func isBranchWithoutTicketID(branchName string) bool {
 	return false
 }
 
+// errOnlyNonDeliveryKey is returned when the title or branch has no delivery ticket, only a
+// key that never names one (a CVE board key). The check passes with a warning in that case.
+var errOnlyNonDeliveryKey = errors.New("only a non-delivery Jira key found")
+
 func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 	// Check if branch name is a known pattern that shouldn't be searched for ticket IDs
 	branchHasNoTicket := isBranchWithoutTicketID(branchName)
@@ -130,6 +141,8 @@ func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 	}
 
 	issueIDInTitle, titleErr := findIssueID(config.PR.Title)
+
+	hasNonDeliveryKey := warnOnNonDeliveryKeys(config.PR.Title, branchName)
 
 	switch {
 	case branchErr == nil && titleErr == nil:
@@ -146,6 +159,10 @@ func validateBranchAndTitle(config *Config, branchName string) (string, error) {
 	case titleErr == nil:
 		// Found only in PR title
 		return issueIDInTitle, nil
+
+	case hasNonDeliveryKey:
+		// No delivery ticket, only a CVE board key: soft mode, see errOnlyNonDeliveryKey
+		return "", errOnlyNonDeliveryKey
 
 	default:
 		// Found in neither
@@ -177,16 +194,64 @@ func (t *basicAuthTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-var issueIDRegex = regexp.MustCompile(`(?i)^.*?([A-Z]{1,10}-[0-9]{1,10}).*?$`)
+// issueKeyRegex matches anything shaped like a Jira key (PROJECT-123), in any case.
+var issueKeyRegex = regexp.MustCompile(`(?i)([A-Z]{1,10})-([0-9]{1,10})`)
 
+// nonDeliveryProjects are prefixes that look like Jira keys but never name the delivery ticket:
+//   - CVE: CVE board keys (CVE-123) and the first part of CVE identifiers (CVE-2026-12345).
+//     PRs must reference the delivery ticket (e.g. TT-123), which is linked to the CVE ticket in Jira.
+//   - RELEASE: release branch names such as release-5.13 in backport branches.
+//
+// Shared cases: testdata/ticket-detection-cases.json (also used by branch-suggestion and release-bot).
+var nonDeliveryProjects = map[string]bool{
+	"CVE":     true,
+	"RELEASE": true,
+}
+
+// findIssueID returns the first Jira key in input that can be a delivery ticket.
 func findIssueID(input string) (string, error) {
-	match := issueIDRegex.FindStringSubmatch(input)
-
-	if len(match) < 2 {
-		return "", fmt.Errorf("no valid Jira ticket ID found")
+	for _, match := range issueKeyRegex.FindAllStringSubmatch(input, -1) {
+		project := strings.ToUpper(match[1])
+		if nonDeliveryProjects[project] {
+			continue
+		}
+		return project + "-" + match[2], nil
 	}
 
-	return strings.ToUpper(match[1]), nil
+	return "", fmt.Errorf("no valid Jira ticket ID found")
+}
+
+// cveKeyRegex matches "CVE-<digits>" at a word start, in any case.
+var cveKeyRegex = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(CVE-[0-9]+)`)
+
+// hasCVEBoardKey reports whether text references a CVE board key (CVE-123). A CVE identifier
+// (CVE-2026-12345) is not a board key. Jira links a PR to every key in its title, branch and
+// commits, so a board key attaches the PR to the CVE ticket instead of the delivery ticket.
+func hasCVEBoardKey(text string) bool {
+	for _, loc := range cveKeyRegex.FindAllStringSubmatchIndex(text, -1) {
+		end := loc[3] // end of "CVE-<digits>"
+		// CVE identifier: "CVE-<year>-<digits>"
+		if end+1 < len(text) && text[end] == '-' && text[end+1] >= '0' && text[end+1] <= '9' {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// nonDeliveryKeyWarning is deliberately neutral: some repositories are public, so it must not
+// say what kind of ticket was found.
+const nonDeliveryKeyWarning = "The PR title or branch references a Jira key that is not a delivery ticket. " +
+	"Use the delivery ticket (e.g. TT-123) in the PR title and branch, and link other tickets in Jira."
+
+// warnOnNonDeliveryKeys logs a warning (it does not fail the check) when the title or branch
+// references a CVE board key.
+func warnOnNonDeliveryKeys(title, branchName string) bool {
+	if hasCVEBoardKey(title) || hasCVEBoardKey(branchName) {
+		logWarn("%s", nonDeliveryKeyWarning)
+		return true
+	}
+	return false
 }
 
 func createGitHubClient(ctx context.Context, token string) (*github.Client, error) {
