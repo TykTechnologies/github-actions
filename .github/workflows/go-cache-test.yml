@@ -1,0 +1,108 @@
+---
+name: Go cache tests
+
+# Runs go-cache/restore and go-cache/save on a small module in tests/go-cache
+# and checks the save decision: nothing is saved on pull requests, and both
+# caches are saved on pushes to main.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/go-cache/**"
+      - "tests/go-cache/**"
+      - ".github/workflows/go-cache-test.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/actions/go-cache/**"
+      - "tests/go-cache/**"
+      - ".github/workflows/go-cache-test.yml"
+
+permissions: {}
+
+jobs:
+  build-and-modules:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        id: restore
+        uses: ./.github/actions/go-cache/restore
+        with:
+          name: ci-test
+          go-sum: tests/go-cache/go.sum
+
+      - name: Build and test the module
+        working-directory: tests/go-cache
+        run: go test ./...
+
+      - name: Save Go caches
+        id: save
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/go-cache/save
+        with:
+          modules: "true"
+
+      - name: Check the save decision
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RESTORE_SAVE: ${{ steps.restore.outputs.save }}
+          SAVED: ${{ steps.save.outputs.saved }}
+          MOD_HIT: ${{ steps.restore.outputs.module-cache-hit }}
+          BUILD_RESTORED: ${{ steps.restore.outputs.build-cache-restored }}
+        run: |
+          echo "event=$EVENT ref=$REF module-cache-hit=$MOD_HIT build-cache-restored=$BUILD_RESTORED"
+          expected=false
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+            expected=true
+          fi
+          if [ "$RESTORE_SAVE" != "$expected" ] || [ "$SAVED" != "$expected" ]; then
+            echo "::error::expected save=$expected, got restore save=$RESTORE_SAVE and saved=$SAVED"
+            exit 1
+          fi
+
+  modules-only:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore the module cache only
+        id: restore
+        uses: ./.github/actions/go-cache/restore
+        with:
+          go-sum: tests/go-cache/go.sum
+
+      - name: Check no build cache was restored
+        env:
+          BUILD_RESTORED: ${{ steps.restore.outputs.build-cache-restored }}
+          BUILD_KEY: ${{ env.GO_CACHE_BUILD_KEY }}
+        run: |
+          if [ "$BUILD_RESTORED" != "false" ] || [ -n "$BUILD_KEY" ]; then
+            echo "::error::a build cache was used without a name: restored=$BUILD_RESTORED key=$BUILD_KEY"
+            exit 1
+          fi

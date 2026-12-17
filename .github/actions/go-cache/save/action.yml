@@ -1,0 +1,62 @@
+---
+name: Save Go caches
+description: >-
+  Saves the Go caches restored by go-cache/restore, only on pushes to the
+  default branch; in any other run it does nothing. Call it at the end of the
+  job, with if: !cancelled() and a check that the build actually ran, so a
+  failing test run still saves what it compiled.
+
+inputs:
+  modules:
+    description: >-
+      'true' to also save the module cache when it didn't match go.sum. Set it
+      in one job per workflow (usually the tests), so jobs don't race to save
+      the same key.
+    required: false
+    default: "false"
+
+outputs:
+  saved:
+    description: "'true' when this run was allowed to save (a push to the default branch)."
+    value: ${{ steps.check.outputs.save }}
+
+# Every step sets !cancelled() itself: without it a step is skipped once the
+# job has failed, and a failing test run would not save its build cache.
+runs:
+  using: composite
+  steps:
+    - name: Check whether to save
+      id: check
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        if [ -z "${GO_CACHE_SAVE:-}" ]; then
+          echo "::error::go-cache/save needs go-cache/restore earlier in the same job"
+          exit 1
+        fi
+        echo "save=$GO_CACHE_SAVE" >> "$GITHUB_OUTPUT"
+        if [ -f "$RUNNER_TEMP/go-cache-mod-hit" ]; then
+          echo "mod-hit=true" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$GO_CACHE_SAVE" != "true" ]; then
+          echo "Not a push to the default branch: Go caches are not saved."
+        fi
+
+    - name: Trim Go build cache
+      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
+      shell: bash
+      run: find "$GO_CACHE_BUILD_PATH" -type f ! -newer "$GO_CACHE_MARKER" -delete
+
+    - name: Save Go build cache
+      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ env.GO_CACHE_BUILD_PATH }}
+        key: ${{ env.GO_CACHE_BUILD_KEY }}
+
+    - name: Save Go module cache
+      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && inputs.modules == 'true' && steps.check.outputs.mod-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ env.GO_CACHE_MOD_PATH }}
+        key: ${{ env.GO_CACHE_MOD_KEY }}
