@@ -45,15 +45,29 @@ runs:
         # Only pushes to the default branch save. Pull requests restore the
         # default branch's caches, so entries saved by PRs, release branches
         # or tags are rarely used again and push out the ones every run needs.
+        # go-cache-save has the same expression: keep them in sync.
         SAVE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       run: |
-        # The keys and paths are passed to go-cache-save through the job's
-        # environment, so a second restore would replace the first one's.
-        if [ -n "${GO_CACHE_SAVE:-}" ]; then
+        # The keys are passed to go-cache-save through the job's environment,
+        # so a second restore would replace the first one's.
+        marker="$RUNNER_TEMP/go-cache-restored"
+        if [ -e "$marker" ]; then
           echo "::error::go-cache-restore runs once per job"
           exit 1
         fi
         rm -f "$RUNNER_TEMP/go-cache-mod-hit"
+        # The name and path end up in outputs and the job's environment, where
+        # a newline would add lines of its own.
+        if [[ ! "$NAME" =~ ^[A-Za-z0-9._-]*$ ]]; then
+          echo "::error::go-cache-restore: name may only contain letters, digits, '.', '_' and '-'"
+          exit 1
+        fi
+        case "$GO_SUM" in
+          *$'\n'* | *$'\r'*)
+            echo "::error::go-cache-restore: go-sum must be a single line"
+            exit 1
+            ;;
+        esac
         if ! command -v go >/dev/null; then
           echo "::error::go-cache-restore needs Go: run actions/setup-go before it"
           exit 1
@@ -73,7 +87,6 @@ runs:
         # Go refreshes the mtime of build cache entries it uses (when older
         # than an hour), so go-cache-save deletes entries older than this
         # marker: this job didn't use them.
-        marker="$RUNNER_TEMP/go-cache-restored"
         # GNU touch on Linux and Windows runners, BSD date on macOS.
         touch -d '1 hour ago' "$marker" 2>/dev/null ||
           touch -t "$(date -v-1H +%Y%m%d%H%M.%S)" "$marker"
@@ -85,14 +98,11 @@ runs:
           echo "build-key=$build_key"
           echo "build-prefix=$build_prefix"
         } >> "$GITHUB_OUTPUT"
-        # go-cache-save reads these, so both use the same keys and paths.
+        # go-cache-save saves under the same keys. It works out the save rule
+        # and the paths itself, since any step in the job can change these.
         {
-          echo "GO_CACHE_SAVE=$SAVE"
-          echo "GO_CACHE_MOD_PATH=$(go env GOMODCACHE)"
           echo "GO_CACHE_MOD_KEY=$mod_key"
-          echo "GO_CACHE_BUILD_PATH=$(go env GOCACHE)"
           echo "GO_CACHE_BUILD_KEY=$build_key"
-          echo "GO_CACHE_MARKER=$marker"
         } >> "$GITHUB_ENV"
 
     - name: Restore Go module cache

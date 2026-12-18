@@ -56,8 +56,8 @@ jobs:
       # An entry older than the restore marker, as if restored and not used.
       - name: Add an unused build cache entry
         run: |
-          mkdir -p "$GO_CACHE_BUILD_PATH/zz"
-          touch -d '2 hours ago' "$GO_CACHE_BUILD_PATH/zz/go-cache-test-unused"
+          mkdir -p "$(go env GOCACHE)/zz"
+          touch -d '2 hours ago' "$(go env GOCACHE)/zz/go-cache-test-unused"
 
       - name: Save Go caches
         id: save
@@ -89,14 +89,15 @@ jobs:
         env:
           SAVED: ${{ steps.save.outputs.save }}
         run: |
-          unused="$GO_CACHE_BUILD_PATH/zz/go-cache-test-unused"
+          build_path=$(go env GOCACHE)
+          unused="$build_path/zz/go-cache-test-unused"
           if [ "$SAVED" = true ]; then
             if [ -e "$unused" ]; then
               echo "::error::the trim kept a build cache entry the job didn't use"
               exit 1
             fi
             # go test just built the module, so these entries are newer than the marker.
-            if ! find "$GO_CACHE_BUILD_PATH" -type f -newer "$GO_CACHE_MARKER" | grep -q .; then
+            if ! find "$build_path" -type f -newer "$RUNNER_TEMP/go-cache-restored" | grep -q .; then
               echo "::error::the trim deleted the build cache entries the job used"
               exit 1
             fi

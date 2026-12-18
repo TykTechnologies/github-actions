@@ -32,18 +32,32 @@ runs:
       id: check
       if: ${{ !cancelled() }}
       shell: bash
+      env:
+        # Worked out here rather than read from the job's environment, which
+        # any earlier step (a PR's tests included) can write to. Same
+        # expression as go-cache-restore: keep them in sync.
+        SAVE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       run: |
-        if [ -z "${GO_CACHE_SAVE:-}" ]; then
+        if [ ! -e "$RUNNER_TEMP/go-cache-restored" ]; then
           echo "::error::go-cache-save needs go-cache-restore earlier in the same job"
           exit 1
         fi
-        echo "save=$GO_CACHE_SAVE" >> "$GITHUB_OUTPUT"
-        if [ -f "$RUNNER_TEMP/go-cache-mod-hit" ]; then
-          echo "mod-hit=true" >> "$GITHUB_OUTPUT"
-        fi
-        if [ "$GO_CACHE_SAVE" != "true" ]; then
+        echo "save=$SAVE" >> "$GITHUB_OUTPUT"
+        if [ "$SAVE" != "true" ]; then
           echo "Not a push to the default branch: Go caches are not saved."
+          exit 0
         fi
+        if ! command -v go >/dev/null; then
+          echo "::error::go-cache-save needs Go"
+          exit 1
+        fi
+        {
+          echo "build-path=$(go env GOCACHE)"
+          echo "mod-path=$(go env GOMODCACHE)"
+          if [ -f "$RUNNER_TEMP/go-cache-mod-hit" ]; then
+            echo "mod-hit=true"
+          fi
+        } >> "$GITHUB_OUTPUT"
 
     # Go refreshes the mtime of a build cache entry it uses only when the
     # mtime is over an hour old, so the restore marker is set an hour back:
@@ -53,21 +67,23 @@ runs:
     - name: Trim Go build cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
       shell: bash
+      env:
+        BUILD_PATH: ${{ steps.check.outputs.build-path }}
       run: |
         # Missing when the job failed before Go built anything.
-        [ -d "$GO_CACHE_BUILD_PATH" ] || exit 0
-        find "$GO_CACHE_BUILD_PATH" -type f ! -newer "$GO_CACHE_MARKER" -delete
+        [ -d "$BUILD_PATH" ] || exit 0
+        find "$BUILD_PATH" -type f ! -newer "$RUNNER_TEMP/go-cache-restored" -delete
 
     - name: Save Go build cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
-        path: ${{ env.GO_CACHE_BUILD_PATH }}
+        path: ${{ steps.check.outputs.build-path }}
         key: ${{ env.GO_CACHE_BUILD_KEY }}
 
     - name: Save Go module cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && inputs.modules == 'true' && steps.check.outputs.mod-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
-        path: ${{ env.GO_CACHE_MOD_PATH }}
+        path: ${{ steps.check.outputs.mod-path }}
         key: ${{ env.GO_CACHE_MOD_KEY }}
