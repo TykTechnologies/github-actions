@@ -16,8 +16,11 @@ inputs:
     default: "false"
 
 outputs:
-  saved:
-    description: "'true' when this run was allowed to save (a push to the default branch)."
+  save:
+    description: >-
+      'true' when this run saves (a push to the default branch), the same as
+      go-cache-restore's save output. An entry can still be skipped, for
+      example a module cache that matched.
     value: ${{ steps.check.outputs.save }}
 
 # Every step sets !cancelled() itself: without it a step is skipped once the

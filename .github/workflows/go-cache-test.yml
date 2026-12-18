@@ -1,9 +1,10 @@
 ---
 name: Go cache tests
 
-# Runs go-cache-restore and go-cache-save on a small module in tests/go-cache
-# and checks the save decision: nothing is saved on pull requests, and both
-# caches are saved on pushes to main.
+# Runs go-cache-restore and go-cache-save on a small module in tests/go-cache.
+# On pull requests it checks nothing is saved or trimmed. Saving and trimming
+# only happen on pushes to main, so that run checks the trim and the saved
+# cache entries.
 
 on:
   pull_request:
@@ -28,6 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read  # gh cache list
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -51,6 +53,12 @@ jobs:
         working-directory: tests/go-cache
         run: go test ./...
 
+      # An entry older than the restore marker, as if restored and not used.
+      - name: Add an unused build cache entry
+        run: |
+          mkdir -p "$GO_CACHE_BUILD_PATH/zz"
+          touch -d '2 hours ago' "$GO_CACHE_BUILD_PATH/zz/go-cache-test-unused"
+
       - name: Save Go caches
         id: save
         if: ${{ !cancelled() }}
@@ -63,7 +71,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           RESTORE_SAVE: ${{ steps.restore.outputs.save }}
-          SAVED: ${{ steps.save.outputs.saved }}
+          SAVED: ${{ steps.save.outputs.save }}
           MOD_HIT: ${{ steps.restore.outputs.module-cache-hit }}
           BUILD_RESTORED: ${{ steps.restore.outputs.build-cache-restored }}
         run: |
@@ -73,9 +81,42 @@ jobs:
             expected=true
           fi
           if [ "$RESTORE_SAVE" != "$expected" ] || [ "$SAVED" != "$expected" ]; then
-            echo "::error::expected save=$expected, got restore save=$RESTORE_SAVE and saved=$SAVED"
+            echo "::error::expected save=$expected, got restore save=$RESTORE_SAVE and save=$SAVED"
             exit 1
           fi
+
+      - name: Check the trim
+        env:
+          SAVED: ${{ steps.save.outputs.save }}
+        run: |
+          unused="$GO_CACHE_BUILD_PATH/zz/go-cache-test-unused"
+          if [ "$SAVED" = true ]; then
+            if [ -e "$unused" ]; then
+              echo "::error::the trim kept a build cache entry the job didn't use"
+              exit 1
+            fi
+            # go test just built the module, so these entries are newer than the marker.
+            if ! find "$GO_CACHE_BUILD_PATH" -type f -newer "$GO_CACHE_MARKER" | grep -q .; then
+              echo "::error::the trim deleted the build cache entries the job used"
+              exit 1
+            fi
+          elif [ ! -e "$unused" ]; then
+            echo "::error::the build cache was trimmed in a run that doesn't save"
+            exit 1
+          fi
+
+      - name: Check the caches were saved
+        if: ${{ steps.save.outputs.save == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for key in "$GO_CACHE_BUILD_KEY" "$GO_CACHE_MOD_KEY"; do
+            if ! gh cache list --repo "$REPO" --key "$key" --json key --jq '.[].key' | grep -qxF "$key"; then
+              echo "::error::cache $key was not saved"
+              exit 1
+            fi
+          done
 
   modules-only:
     runs-on: ubuntu-latest

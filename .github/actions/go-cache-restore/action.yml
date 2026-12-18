@@ -74,7 +74,9 @@ runs:
         # than an hour), so go-cache-save deletes entries older than this
         # marker: this job didn't use them.
         marker="$RUNNER_TEMP/go-cache-restored"
-        touch -d '1 hour ago' "$marker"
+        # GNU touch on Linux and Windows runners, BSD date on macOS.
+        touch -d '1 hour ago' "$marker" 2>/dev/null ||
+          touch -t "$(date -v-1H +%Y%m%d%H%M.%S)" "$marker"
         {
           echo "save=$SAVE"
           echo "mod-path=$(go env GOMODCACHE)"

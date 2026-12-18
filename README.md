@@ -78,7 +78,7 @@ Saves the caches restored by `go-cache-restore` (see its section for usage), onl
 
 - Keep `!cancelled()` in its `if:` so a failing test run still saves what it compiled, and add the job's own conditions there (for example one matrix entry).
 - Input: `modules` (`'true'` to also save the module cache when it missed). Set it in one job per workflow, usually the tests, so jobs don't race to save the same key.
-- Output: `saved` (`'true'` when this run was allowed to save).
+- Output: `save` (`'true'` when this run saves, the same as `go-cache-restore`'s `save`).
 
 Source: [/.github/actions/go-cache-save/action.yml](/.github/actions/go-cache-save/action.yml)
 
@@ -399,7 +399,7 @@ Source: [/.github/workflows/force-merge.yaml](/.github/workflows/force-merge.yam
 
 ## Go cache tests
 
-Runs `go-cache-restore` and `go-cache-save` on the small module in `tests/go-cache` when either action changes. On pull requests it checks nothing is saved; on pushes to `main` it checks both caches are saved. A second job checks that leaving `name` empty restores only the module cache.
+Runs `go-cache-restore` and `go-cache-save` on the small module in `tests/go-cache` when either action changes. On pull requests it checks nothing is saved or trimmed. On pushes to `main` it checks that the trim deletes a build cache entry the job didn't use and keeps the ones it did, and that both caches are in the repository's cache list. A second job checks that leaving `name` empty restores only the module cache.
 
 Source: [/.github/workflows/go-cache-test.yml](/.github/workflows/go-cache-test.yml)
 
