@@ -1,21 +1,23 @@
 ---
 name: Go cache tests
 
-# Runs go-cache/restore and go-cache/save on a small module in tests/go-cache
+# Runs go-cache-restore and go-cache-save on a small module in tests/go-cache
 # and checks the save decision: nothing is saved on pull requests, and both
 # caches are saved on pushes to main.
 
 on:
   pull_request:
     paths:
-      - ".github/actions/go-cache/**"
+      - ".github/actions/go-cache-restore/**"
+      - ".github/actions/go-cache-save/**"
       - "tests/go-cache/**"
       - ".github/workflows/go-cache-test.yml"
   push:
     branches:
       - main
     paths:
-      - ".github/actions/go-cache/**"
+      - ".github/actions/go-cache-restore/**"
+      - ".github/actions/go-cache-save/**"
       - "tests/go-cache/**"
       - ".github/workflows/go-cache-test.yml"
 
@@ -40,7 +42,7 @@ jobs:
 
       - name: Restore Go caches
         id: restore
-        uses: ./.github/actions/go-cache/restore
+        uses: ./.github/actions/go-cache-restore
         with:
           name: ci-test
           go-sum: tests/go-cache/go.sum
@@ -52,7 +54,7 @@ jobs:
       - name: Save Go caches
         id: save
         if: ${{ !cancelled() }}
-        uses: ./.github/actions/go-cache/save
+        uses: ./.github/actions/go-cache-save
         with:
           modules: "true"
 
@@ -93,7 +95,7 @@ jobs:
 
       - name: Restore the module cache only
         id: restore
-        uses: ./.github/actions/go-cache/restore
+        uses: ./.github/actions/go-cache-restore
         with:
           go-sum: tests/go-cache/go.sum
 

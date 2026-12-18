@@ -1,7 +1,7 @@
 ---
 name: Save Go caches
 description: >-
-  Saves the Go caches restored by go-cache/restore, only on pushes to the
+  Saves the Go caches restored by go-cache-restore, only on pushes to the
   default branch; in any other run it does nothing. Call it at the end of the
   job, with if: !cancelled() and a check that the build actually ran, so a
   failing test run still saves what it compiled.
@@ -31,7 +31,7 @@ runs:
       shell: bash
       run: |
         if [ -z "${GO_CACHE_SAVE:-}" ]; then
-          echo "::error::go-cache/save needs go-cache/restore earlier in the same job"
+          echo "::error::go-cache-save needs go-cache-restore earlier in the same job"
           exit 1
         fi
         echo "save=$GO_CACHE_SAVE" >> "$GITHUB_OUTPUT"
@@ -42,10 +42,18 @@ runs:
           echo "Not a push to the default branch: Go caches are not saved."
         fi
 
+    # Go refreshes the mtime of a build cache entry it uses only when the
+    # mtime is over an hour old, so the restore marker is set an hour back:
+    # anything older than it was not used by this job. This assumes a fresh
+    # runner; on a self-hosted runner with a shared GOCACHE it would delete
+    # entries other jobs use.
     - name: Trim Go build cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
       shell: bash
-      run: find "$GO_CACHE_BUILD_PATH" -type f ! -newer "$GO_CACHE_MARKER" -delete
+      run: |
+        # Missing when the job failed before Go built anything.
+        [ -d "$GO_CACHE_BUILD_PATH" ] || exit 0
+        find "$GO_CACHE_BUILD_PATH" -type f ! -newer "$GO_CACHE_MARKER" -delete
 
     - name: Save Go build cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}

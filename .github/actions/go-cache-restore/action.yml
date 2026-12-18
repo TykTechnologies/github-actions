@@ -1,9 +1,9 @@
 ---
 name: Restore Go caches
 description: >-
-  Restores the Go module and build caches that go-cache/save stores on pushes
+  Restores the Go module and build caches that go-cache-save stores on pushes
   to the default branch. Run actions/setup-go (with cache: false) before it,
-  once per job, and go-cache/save at the end of the job.
+  once per job, and go-cache-save at the end of the job.
 
 inputs:
   name:
@@ -21,7 +21,7 @@ inputs:
 outputs:
   save:
     description: >-
-      'true' when go-cache/save will save in this run (a push to the default
+      'true' when go-cache-save will save in this run (a push to the default
       branch). Use it for other caches in the job too, for example in
       golangci-lint's skip-save-cache.
     value: ${{ steps.keys.outputs.save }}
@@ -47,12 +47,19 @@ runs:
         # or tags are rarely used again and push out the ones every run needs.
         SAVE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       run: |
+        # The keys and paths are passed to go-cache-save through the job's
+        # environment, so a second restore would replace the first one's.
+        if [ -n "${GO_CACHE_SAVE:-}" ]; then
+          echo "::error::go-cache-restore runs once per job"
+          exit 1
+        fi
+        rm -f "$RUNNER_TEMP/go-cache-mod-hit"
         if ! command -v go >/dev/null; then
-          echo "::error::go-cache/restore needs Go: run actions/setup-go before it"
+          echo "::error::go-cache-restore needs Go: run actions/setup-go before it"
           exit 1
         fi
         if [ -z "$GO_SUM_HASH" ]; then
-          echo "::error::go-cache/restore: $GO_SUM not found"
+          echo "::error::go-cache-restore: $GO_SUM not found"
           exit 1
         fi
         go_version=$(go env GOVERSION | cut -d' ' -f1)
@@ -64,7 +71,7 @@ runs:
           build_key="${build_prefix}${GITHUB_SHA}"
         fi
         # Go refreshes the mtime of build cache entries it uses (when older
-        # than an hour), so go-cache/save deletes entries older than this
+        # than an hour), so go-cache-save deletes entries older than this
         # marker: this job didn't use them.
         marker="$RUNNER_TEMP/go-cache-restored"
         touch -d '1 hour ago' "$marker"
@@ -76,7 +83,7 @@ runs:
           echo "build-key=$build_key"
           echo "build-prefix=$build_prefix"
         } >> "$GITHUB_OUTPUT"
-        # go-cache/save reads these, so both use the same keys and paths.
+        # go-cache-save reads these, so both use the same keys and paths.
         {
           echo "GO_CACHE_SAVE=$SAVE"
           echo "GO_CACHE_MOD_PATH=$(go env GOMODCACHE)"
@@ -102,7 +109,7 @@ runs:
         key: ${{ steps.keys.outputs.build-key }}
         restore-keys: ${{ steps.keys.outputs.build-prefix }}
 
-    # go-cache/save skips the module cache when this file exists.
+    # go-cache-save skips the module cache when this file exists.
     - name: Record module cache hit
       if: steps.mod.outputs.cache-hit == 'true'
       shell: bash
