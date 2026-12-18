@@ -84,12 +84,6 @@ runs:
           build_prefix="go-build-${NAME}-${RUNNER_OS}-${go_version}-"
           build_key="${build_prefix}${GITHUB_SHA}"
         fi
-        # Go refreshes the mtime of build cache entries it uses (when older
-        # than an hour), so go-cache-save deletes entries older than this
-        # marker: this job didn't use them.
-        # GNU touch on Linux and Windows runners, BSD date on macOS.
-        touch -d '1 hour ago' "$marker" 2>/dev/null ||
-          touch -t "$(date -v-1H +%Y%m%d%H%M.%S)" "$marker"
         {
           echo "save=$SAVE"
           echo "mod-path=$(go env GOMODCACHE)"
@@ -98,8 +92,9 @@ runs:
           echo "build-key=$build_key"
           echo "build-prefix=$build_prefix"
         } >> "$GITHUB_OUTPUT"
-        # go-cache-save saves under the same keys. It works out the save rule
-        # and the paths itself, since any step in the job can change these.
+        # go-cache-save saves under the same keys, only on pushes to the
+        # default branch. It works out the save rule and the paths itself,
+        # since any step in the job can write to the environment.
         {
           echo "GO_CACHE_MOD_KEY=$mod_key"
           echo "GO_CACHE_BUILD_KEY=$build_key"
@@ -126,3 +121,16 @@ runs:
       if: steps.mod.outputs.cache-hit == 'true'
       shell: bash
       run: touch "$RUNNER_TEMP/go-cache-mod-hit"
+
+    # Last, so go-cache-save only saves after every restore step succeeded:
+    # otherwise it could save an empty module cache under the exact key.
+    # Go refreshes the mtime of build cache entries it uses (when older than
+    # an hour), so go-cache-save deletes entries older than this marker: this
+    # job didn't use them.
+    - name: Record restore
+      shell: bash
+      run: |
+        marker="$RUNNER_TEMP/go-cache-restored"
+        # GNU touch on Linux and Windows runners, BSD date on macOS.
+        touch -d '1 hour ago' "$marker" 2>/dev/null ||
+          touch -t "$(date -v-1H +%Y%m%d%H%M.%S)" "$marker"

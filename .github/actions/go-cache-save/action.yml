@@ -38,9 +38,12 @@ runs:
         # expression as go-cache-restore: keep them in sync.
         SAVE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       run: |
+        # A warning, not an error: the job has usually failed already (for
+        # example in setup-go), and a second error would hide the first.
         if [ ! -e "$RUNNER_TEMP/go-cache-restored" ]; then
-          echo "::error::go-cache-save needs go-cache-restore earlier in the same job"
-          exit 1
+          echo "::warning::go-cache-restore didn't finish in this job: Go caches are not saved."
+          echo "save=false" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
         if [ "$SAVE" != "true" ]; then

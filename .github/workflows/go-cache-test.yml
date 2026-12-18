@@ -50,6 +50,7 @@ jobs:
           go-sum: tests/go-cache/go.sum
 
       - name: Build and test the module
+        id: build
         working-directory: tests/go-cache
         run: go test ./...
 
@@ -61,7 +62,7 @@ jobs:
 
       - name: Save Go caches
         id: save
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         uses: ./.github/actions/go-cache-save
         with:
           modules: "true"
@@ -97,7 +98,8 @@ jobs:
               exit 1
             fi
             # go test just built the module, so these entries are newer than the marker.
-            if ! find "$build_path" -type f -newer "$RUNNER_TEMP/go-cache-restored" | grep -q .; then
+            used=$(find "$build_path" -type f -newer "$RUNNER_TEMP/go-cache-restored" -print -quit)
+            if [ -z "$used" ]; then
               echo "::error::the trim deleted the build cache entries the job used"
               exit 1
             fi
@@ -113,7 +115,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           for key in "$GO_CACHE_BUILD_KEY" "$GO_CACHE_MOD_KEY"; do
-            if ! gh cache list --repo "$REPO" --key "$key" --json key --jq '.[].key' | grep -qxF "$key"; then
+            found=$(gh cache list --repo "$REPO" --key "$key" --json key --jq '.[].key')
+            if ! grep -qxF -- "$key" <<< "$found"; then
               echo "::error::cache $key was not saved"
               exit 1
             fi
