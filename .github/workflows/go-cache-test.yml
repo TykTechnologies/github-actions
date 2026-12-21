@@ -1,0 +1,197 @@
+---
+name: Go cache tests
+
+# Runs go-cache-restore and go-cache-save on a small module in tests/go-cache.
+# On pull requests it checks nothing is saved or trimmed. Saving and trimming
+# only happen on pushes to main, so that run checks the trim and the saved
+# cache entries.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/go-cache-restore/**"
+      - ".github/actions/go-cache-save/**"
+      - "tests/go-cache/**"
+      - ".github/workflows/go-cache-test.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/actions/go-cache-restore/**"
+      - ".github/actions/go-cache-save/**"
+      - "tests/go-cache/**"
+      - ".github/workflows/go-cache-test.yml"
+
+permissions: {}
+
+jobs:
+  build-and-modules:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # gh cache list
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        id: restore
+        uses: ./.github/actions/go-cache-restore
+        with:
+          name: ci-test
+          go-sum: tests/go-cache/go.sum
+
+      - name: Build and test the module
+        id: build
+        working-directory: tests/go-cache
+        run: go test ./...
+
+      # An entry older than the restore marker, as if restored and not used.
+      - name: Add an unused build cache entry
+        run: |
+          mkdir -p "$(go env GOCACHE)/zz"
+          touch -d '2 hours ago' "$(go env GOCACHE)/zz/go-cache-test-unused"
+
+      - name: Save Go caches
+        id: save
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        uses: ./.github/actions/go-cache-save
+        with:
+          build-succeeded: ${{ steps.build.outcome == 'success' }}
+          modules: "true"
+
+      - name: Check the save decision
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RESTORE_SAVE: ${{ steps.restore.outputs.save }}
+          SAVED: ${{ steps.save.outputs.save }}
+          MOD_HIT: ${{ steps.restore.outputs.module-cache-hit }}
+          BUILD_RESTORED: ${{ steps.restore.outputs.build-cache-restored }}
+        run: |
+          echo "event=$EVENT ref=$REF module-cache-hit=$MOD_HIT build-cache-restored=$BUILD_RESTORED"
+          expected=false
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+            expected=true
+          fi
+          if [ "$RESTORE_SAVE" != "$expected" ] || [ "$SAVED" != "$expected" ]; then
+            echo "::error::expected save=$expected, got restore save=$RESTORE_SAVE and save=$SAVED"
+            exit 1
+          fi
+
+      - name: Check the trim
+        env:
+          SAVED: ${{ steps.save.outputs.save }}
+        run: |
+          build_path=$(go env GOCACHE)
+          unused="$build_path/zz/go-cache-test-unused"
+          if [ "$SAVED" = true ]; then
+            if [ -e "$unused" ]; then
+              echo "::error::the trim kept a build cache entry the job didn't use"
+              exit 1
+            fi
+            # go test just built the module, so these entries are newer than the marker.
+            used=$(find "$build_path" -type f -newer "$RUNNER_TEMP/go-cache-restored" -print -quit)
+            if [ -z "$used" ]; then
+              echo "::error::the trim deleted the build cache entries the job used"
+              exit 1
+            fi
+          elif [ ! -e "$unused" ]; then
+            echo "::error::the build cache was trimmed in a run that doesn't save"
+            exit 1
+          fi
+
+      - name: Check the caches were saved
+        if: ${{ steps.save.outputs.save == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for key in "$GO_CACHE_BUILD_KEY" "$GO_CACHE_MOD_KEY"; do
+            found=$(gh cache list --repo "$REPO" --key "$key" --json key --jq '.[].key')
+            if ! grep -qxF -- "$key" <<< "$found"; then
+              echo "::error::cache $key was not saved"
+              exit 1
+            fi
+          done
+
+  failed-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        uses: ./.github/actions/go-cache-restore
+        with:
+          name: ci-test-failed
+          go-sum: tests/go-cache/go.sum
+
+      # An entry older than the restore marker, as if the build failed before
+      # Go got to it.
+      - name: Add an unused build cache entry
+        run: |
+          mkdir -p "$(go env GOCACHE)/zz"
+          touch -d '2 hours ago' "$(go env GOCACHE)/zz/go-cache-test-unused"
+
+      - name: Save Go caches after a failed build
+        uses: ./.github/actions/go-cache-save
+        with:
+          build-succeeded: "false"
+
+      - name: Check there was no trim
+        run: |
+          if [ ! -e "$(go env GOCACHE)/zz/go-cache-test-unused" ]; then
+            echo "::error::the build cache was trimmed after a failed build"
+            exit 1
+          fi
+
+  modules-only:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore the module cache only
+        id: restore
+        uses: ./.github/actions/go-cache-restore
+        with:
+          go-sum: tests/go-cache/go.sum
+
+      - name: Check no build cache was restored
+        env:
+          BUILD_RESTORED: ${{ steps.restore.outputs.build-cache-restored }}
+          BUILD_KEY: ${{ env.GO_CACHE_BUILD_KEY }}
+        run: |
+          if [ "$BUILD_RESTORED" != "false" ] || [ -n "$BUILD_KEY" ]; then
+            echo "::error::a build cache was used without a name: restored=$BUILD_RESTORED key=$BUILD_KEY"
+            exit 1
+          fi
