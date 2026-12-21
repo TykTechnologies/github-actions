@@ -65,6 +65,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         uses: ./.github/actions/go-cache-save
         with:
+          build-succeeded: ${{ steps.build.outcome == 'success' }}
           modules: "true"
 
       - name: Check the save decision
@@ -121,6 +122,47 @@ jobs:
               exit 1
             fi
           done
+
+  failed-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: tests/go-cache/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        uses: ./.github/actions/go-cache-restore
+        with:
+          name: ci-test-failed
+          go-sum: tests/go-cache/go.sum
+
+      # An entry older than the restore marker, as if the build failed before
+      # Go got to it.
+      - name: Add an unused build cache entry
+        run: |
+          mkdir -p "$(go env GOCACHE)/zz"
+          touch -d '2 hours ago' "$(go env GOCACHE)/zz/go-cache-test-unused"
+
+      - name: Save Go caches after a failed build
+        uses: ./.github/actions/go-cache-save
+        with:
+          build-succeeded: "false"
+
+      - name: Check there was no trim
+        run: |
+          if [ ! -e "$(go env GOCACHE)/zz/go-cache-test-unused" ]; then
+            echo "::error::the build cache was trimmed after a failed build"
+            exit 1
+          fi
 
   modules-only:
     runs-on: ubuntu-latest

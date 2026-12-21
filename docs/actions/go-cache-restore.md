@@ -3,7 +3,7 @@
 `go-cache-restore` and `go-cache-save` restore the Go module and build caches in every run and save them only on pushes to the default branch. Pull requests can restore the default branch's caches, so entries saved by PRs, release branches or tags are rarely used again and push the default branch's caches out of the repository's cache limit. The rule lives here, so changing it changes every repository that uses the actions.
 
 - Module cache: key `go-mod-<os>-<hash of go.sum>`, exact match only.
-- Build cache: key `go-build-<name>-<os>-<go version>-<commit>`, restored from the newest entry with the same name and Go version. Before saving, entries over an hour old that the job didn't use are deleted, so the cache doesn't keep growing with every commit. This assumes a fresh runner for each job.
+- Build cache: key `go-build-<name>-<os>-<go version>-<commit>`, restored from the newest entry with the same name and Go version. Before saving, if the build succeeded, entries over an hour old that the job didn't use are deleted, so the cache doesn't keep growing with every commit. This assumes a fresh runner for each job.
 
 Run `actions/setup-go` with `cache: false` first. Use each action once per job:
 
@@ -23,6 +23,7 @@ Run `actions/setup-go` with `cache: false` first. Use each action once per job:
 - uses: TykTechnologies/github-actions/.github/actions/go-cache-save@production
   if: ${{ !cancelled() && steps.tests.conclusion != 'skipped' }}
   with:
+    build-succeeded: ${{ steps.tests.outcome == 'success' }}
     modules: true           # in one job per workflow, usually the tests
 ```
 

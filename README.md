@@ -41,7 +41,7 @@ Source: [/.github/actions/gh-logs-analyser/action.yaml](/.github/actions/gh-logs
 `go-cache-restore` and `go-cache-save` restore the Go module and build caches in every run and save them only on pushes to the default branch. Pull requests can restore the default branch's caches, so entries saved by PRs, release branches or tags are rarely used again and push the default branch's caches out of the repository's cache limit. The rule lives here, so changing it changes every repository that uses the actions.
 
 - Module cache: key `go-mod-<os>-<hash of go.sum>`, exact match only.
-- Build cache: key `go-build-<name>-<os>-<go version>-<commit>`, restored from the newest entry with the same name and Go version. Before saving, entries over an hour old that the job didn't use are deleted, so the cache doesn't keep growing with every commit. This assumes a fresh runner for each job.
+- Build cache: key `go-build-<name>-<os>-<go version>-<commit>`, restored from the newest entry with the same name and Go version. Before saving, if the build succeeded, entries over an hour old that the job didn't use are deleted, so the cache doesn't keep growing with every commit. This assumes a fresh runner for each job.
 
 Run `actions/setup-go` with `cache: false` first. Use each action once per job:
 
@@ -61,6 +61,7 @@ Run `actions/setup-go` with `cache: false` first. Use each action once per job:
 - uses: TykTechnologies/github-actions/.github/actions/go-cache-save@production
   if: ${{ !cancelled() && steps.tests.conclusion != 'skipped' }}
   with:
+    build-succeeded: ${{ steps.tests.outcome == 'success' }}
     modules: true           # in one job per workflow, usually the tests
 ```
 
@@ -78,6 +79,7 @@ Saves the caches restored by `go-cache-restore` (see its section for usage), onl
 
 - Keep `!cancelled()` in its `if:` so a failing test run still saves what it compiled, and add the job's own conditions there (for example one matrix entry).
 - Input: `modules` (`'true'` to also save the module cache when it missed). Set it in one job per workflow, usually the tests, so jobs don't race to save the same key.
+- Input: `build-succeeded` (required; `'true'` when the build or tests succeeded, usually `${{ steps.<tests>.outcome == 'success' }}`). With `'false'` the build cache is saved untrimmed and the module cache isn't saved, since either may be incomplete.
 - Output: `save` (`'true'` when this run saves, the same as `go-cache-restore`'s `save`).
 
 Source: [/.github/actions/go-cache-save/action.yml](/.github/actions/go-cache-save/action.yml)
@@ -399,7 +401,7 @@ Source: [/.github/workflows/force-merge.yaml](/.github/workflows/force-merge.yam
 
 ## Go cache tests
 
-Runs `go-cache-restore` and `go-cache-save` on the small module in `tests/go-cache` when either action changes. On pull requests it checks nothing is saved or trimmed. On pushes to `main` it checks that the trim deletes a build cache entry the job didn't use and keeps the ones it did, and that both caches are in the repository's cache list. A second job checks that leaving `name` empty restores only the module cache.
+Runs `go-cache-restore` and `go-cache-save` on the small module in `tests/go-cache` when either action changes. On pull requests it checks nothing is saved or trimmed. On pushes to `main` it checks that the trim deletes a build cache entry the job didn't use and keeps the ones it did, and that both caches are in the repository's cache list. A second job saves with `build-succeeded: 'false'` and checks that nothing was trimmed. A third job checks that leaving `name` empty restores only the module cache.
 
 Source: [/.github/workflows/go-cache-test.yml](/.github/workflows/go-cache-test.yml)
 

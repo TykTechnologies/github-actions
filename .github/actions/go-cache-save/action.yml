@@ -14,6 +14,13 @@ inputs:
       the same key.
     required: false
     default: "false"
+  build-succeeded:
+    description: >-
+      'true' when the job's build or tests succeeded, usually that step's
+      outcome. With 'false' the build cache is saved untrimmed and the module
+      cache isn't saved, since either may be incomplete; the next successful
+      push trims and saves them.
+    required: true
 
 outputs:
   save:
@@ -37,6 +44,7 @@ runs:
         # any earlier step (a PR's tests included) can write to. Same
         # expression as go-cache-restore: keep them in sync.
         SAVE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        BUILD_SUCCEEDED: ${{ inputs.build-succeeded }}
       run: |
         # A warning, not an error: the job has usually failed already (for
         # example in setup-go), and a second error would hide the first.
@@ -44,6 +52,11 @@ runs:
           echo "::warning::go-cache-restore didn't finish in this job: Go caches are not saved."
           echo "save=false" >> "$GITHUB_OUTPUT"
           exit 0
+        fi
+        # Checked on every run, so a caller that misses it fails on its PR.
+        if [ "$BUILD_SUCCEEDED" != true ] && [ "$BUILD_SUCCEEDED" != false ]; then
+          echo "::error::go-cache-save needs build-succeeded set to 'true' or 'false'"
+          exit 1
         fi
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
         if [ "$SAVE" != "true" ]; then
@@ -53,6 +66,9 @@ runs:
         if ! command -v go >/dev/null; then
           echo "::error::go-cache-save needs Go"
           exit 1
+        fi
+        if [ "$BUILD_SUCCEEDED" != true ]; then
+          echo "::notice::The build didn't succeed: the build cache is saved untrimmed and the module cache isn't saved."
         fi
         {
           echo "build-path=$(go env GOCACHE)"
@@ -66,16 +82,19 @@ runs:
     # mtime is over an hour old, so the restore marker is set an hour back:
     # anything older than it was not used by this job. This assumes a fresh
     # runner; on a self-hosted runner with a shared GOCACHE it would delete
-    # entries other jobs use.
+    # entries other jobs use. After a failed build, unused entries may still be
+    # needed (Go never got to them), so there is no trim.
     - name: Trim Go build cache
-      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
+      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && inputs.build-succeeded == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
       shell: bash
       env:
         BUILD_PATH: ${{ steps.check.outputs.build-path }}
       run: |
         # Missing when the job failed before Go built anything.
         [ -d "$BUILD_PATH" ] || exit 0
-        find "$BUILD_PATH" -type f ! -newer "$RUNNER_TEMP/go-cache-restored" -delete
+        # trim.txt, README and fuzz/ are Go's own files, not build entries.
+        find "$BUILD_PATH" -type f ! -newer "$RUNNER_TEMP/go-cache-restored" \
+          ! -name trim.txt ! -name README ! -path "$BUILD_PATH/fuzz/*" -delete
 
     - name: Save Go build cache
       if: ${{ !cancelled() && steps.check.outputs.save == 'true' && env.GO_CACHE_BUILD_KEY != '' }}
@@ -85,7 +104,7 @@ runs:
         key: ${{ env.GO_CACHE_BUILD_KEY }}
 
     - name: Save Go module cache
-      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && inputs.modules == 'true' && steps.check.outputs.mod-hit != 'true' }}
+      if: ${{ !cancelled() && steps.check.outputs.save == 'true' && inputs.modules == 'true' && inputs.build-succeeded == 'true' && steps.check.outputs.mod-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ${{ steps.check.outputs.mod-path }}
