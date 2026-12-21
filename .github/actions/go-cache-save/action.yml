@@ -68,7 +68,9 @@ runs:
           exit 1
         fi
         if [ "$BUILD_SUCCEEDED" != true ]; then
-          echo "::notice::The build didn't succeed: the build cache is saved untrimmed and the module cache isn't saved."
+          # A warning, so a wrong step id in build-succeeded (which reads as
+          # 'false') shows up in the run's annotations.
+          echo "::warning::build-succeeded is 'false': the build cache is saved untrimmed and the module cache isn't saved. If the build did succeed, check the step id passed to build-succeeded."
         fi
         {
           echo "build-path=$(go env GOCACHE)"
